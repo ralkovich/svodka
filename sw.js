@@ -1,5 +1,5 @@
 // Оболонка застосунку працює офлайн; дані завжди йдуть у мережу. Зміна VERSION оновлює застосунок на телефонах.
-const VERSION = 'svodka-1.1.0';
+const VERSION = 'svodka-1.1.1';
 const FONTS = 'svodka-fonts'; // обраний шрифт працює й без зв'язку
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'calc.js', 'fonts.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

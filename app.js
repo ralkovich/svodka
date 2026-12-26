@@ -159,7 +159,7 @@ const V = {
     const now = mon === S.today.slice(0, 7);
     let h = head(mName(mon), mon.slice(0, 4) + (now ? `, по ${dm(S.today)}` : ''), !now && 'Цей місяць') + monStrip() + hero('Виторг за місяць', t.wash, t.cafe);
     const q = (k, n) => `${n} <small>${f(t[k])} шт.</small>`;
-    h += `<section class="card"><h2><span class="dot w">Мийка</span></h2><table>${row('Готівка', f(t.cash)) + row('Картка', f(t.card)) + row(q('cardsQ', 'Картки клієнта'), f(t.cards)) + row(q('handQ', 'Ручні мийки'), f(t.hand)) + row(q('accQ', 'Аксесуари'), f(t.acc)) + row(`У доларах <small>курс ${String(t.rate).replace('.', ',')}</small>`, '$' + f(t.wash / t.rate))}</table>${grand('Мийка всього', t.wash)}</section>`;
+    h += `<section class="card"><h2><span class="dot w">Мийка</span></h2><table>${row('Готівка', f(t.cash)) + row('Картка', f(t.card)) + row(q('cardsQ', 'Картки клієнта'), f(t.cards)) + row(q('handQ', 'Ручні мийки'), f(t.hand)) + row(q('accQ', 'Аксесуари'), f(t.acc)) + row(`У доларах <small>курс ${rateText()}</small>`, '$' + f(t.wash / C.rate(S)))}</table>${grand('Мийка всього', t.wash)}</section>`;
     const B = C.bonus(S, mon), unsure = B.reduce((a, x) => a + x.unsure, 0);
     h += `<section class="card"><h2><span class="dot k">Кафе</span></h2><table><tr><th>Адміністратор</th><th>Зміни, ₴</th><th>Бонус 10%</th></tr>${B.map(x => row(esc(x.name), f(x.total), x.off ? '<span class="z">не рахуємо</span>' : f(x.sum))).join('')}${B.none ? row('Не вказано', f(B.none), '') : ''}</table>${unsure ? `<p class="msg">Днів без підтвердженого адміністратора: ${unsure}</p>` : ''}${grand('Кафе всього', t.cafe)}</section>`;
     h += `<details class="card" data-days ${daysOpen ? 'open' : ''}><summary>Дні місяця${chev}</summary>${dates.slice().reverse().filter(d => sums[d]).map(d => { const e = C.eff(S, d); return `<button class="li" data-d="${d}"><span>${fmt(d, { day: 'numeric', month: 'long', weekday: 'short' })}</span><small>Мийка ${f(C.wash(e))} · Кафе ${f(C.cafe(e))}</small><b>${f(sums[d])}</b></button>`; }).join('') || '<p class="msg">Записів ще немає.</p>'}</details>`;
@@ -170,22 +170,23 @@ const V = {
     const last = year === S.today.slice(0, 4) ? +S.today.slice(5, 7) : 12;
     const M = Array.from({ length: last }, (_, i) => { const m = `${year}-${String(i + 1).padStart(2, '0')}`; return { m, ...C.month(S, m) }; });
     const a = M.reduce((s, x) => s + x.wash, 0), b = M.reduce((s, x) => s + x.cafe, 0), mx = Math.max(1, ...M.map(x => x.wash + x.cafe));
-    const now = S.today.slice(0, 4), first = C.firstDay(S).slice(0, 4), usd = store.get(LS.cur) === 'usd', R = S.usd?.rate || S.rate, k = usd ? 1 / R : 1, u = usd ? '$' : '₴';
+    const now = S.today.slice(0, 4), first = C.firstDay(S).slice(0, 4), usd = store.get(LS.cur) === 'usd', k = usd ? 1 / C.rate(S) : 1, u = usd ? '$' : '₴';
     const years = Array.from({ length: now - first + 1 }, (_, i) => String(+first + i));
     return head(year, year === now ? `рік, по ${dm(S.today)}` : 'рік') + (years.length > 1 ? `<div class="strip" data-strip="year">${years.map(y => `<button data-y="${y}" ${y === year ? 'aria-current="date"' : ''}>${y}</button>`).join('')}</div>` : '') +
       `<div class="seg" role="group" aria-label="Валюта"><button data-cur="uah" aria-pressed="${!usd}">Гривня, ₴</button><button data-cur="usd" aria-pressed="${usd}">Долар, $</button></div>` + hero('Виторг за рік', a * k, b * k, u) +
       `<section class="card"><h2>Місяці</h2>${M.map(x => `<button class="li yr" data-m="${x.m}" aria-label="${mName(x.m)}, ${f((x.wash + x.cafe) * k)} ${usd ? 'доларів' : 'гривень'}"><span>${mName(x.m).slice(0, 3)}</span>${mix(x.wash, x.cafe, mx)}<b>${f((x.wash + x.cafe) * k)}${usd ? ' $' : ''}</b></button>`).join('')}</section>` +
-      (usd ? `<p class="note">Усі місяці за одним курсом: ${rateText()}.</p>` : '');
+      (usd ? `<p class="note">За курсом ${rateText()}. ${own() ? 'Змінити можна в налаштуваннях.' : ''}</p>` : '');
   },
 
   set() {
-    const B = C.bonus(S, setMon), rate = S.rates[setMon] || S.rate;
+    const B = C.bonus(S, setMon);
     let h = `<div class="top"><h1>Налаштування</h1><div class="act"><button class="now" data-back>Готово</button></div></div>
-    <section class="card"><button class="nx" data-v="fonts"><span>Шрифт</span><span>${fontById(store.get(LS.font)).label || fontById(store.get(LS.font)).id}${chev}</span></button><div class="nx"><span>Курс долара зараз</span><span>${rateText()}</span></div></section>`;
+    <section class="card"><button class="nx" data-v="fonts"><span>Шрифт</span><span>${fontById(store.get(LS.font)).label || fontById(store.get(LS.font)).id}${chev}</span></button>${own() ? '' : `<div class="nx"><span>Курс долара</span><span>${rateText()}</span></div>`}</section>`;
     if (own()) {
       let opts = '';
       for (let m = S.today.slice(0, 7); m >= C.firstDay(S).slice(0, 7); m = mShift(m, -1)) opts += `<option value="${m}" ${m === setMon ? 'selected' : ''}>${mName(m)} ${m.slice(0, 4)}</option>`;
-      h += `<section class="card"><h2>Бонуси й курс за місяць</h2><div class="pad"><select id="setMon" aria-label="Місяць">${opts}</select></div>${B.map(x => `<div class="fix"><span>Бонус, ${esc(x.name)}: ${x.off ? 'вимкнено' : 'рахуємо'}</span><button data-bonus="${esc(x.name)}" data-off="${x.off ? '' : 1}">${x.off ? 'Увімкнути' : 'Вимкнути'}</button></div>`).join('')}<form data-f="rate" style="border-top:1px solid var(--bd);padding-top:12px"><label>Курс долара для цього місяця<input name="v" inputmode="decimal" value="${String(rate).replace('.', ',')}"></label><p class="err" role="alert"></p><button class="btn">Зберегти курс</button></form></section>`;
+      h += `<section class="card"><h2>Курс долара</h2><form data-f="rate"><label>Гривень за 1 $. За ним рахуються всі суми в доларах<input name="v" inputmode="decimal" value="${rateText()}"></label><p class="err" role="alert"></p><button class="btn">Зберегти курс</button></form></section>`;
+      h += `<section class="card"><h2>Бонуси за місяць</h2><div class="pad"><select id="setMon" aria-label="Місяць">${opts}</select></div>${B.map(x => `<div class="fix"><span>Бонус, ${esc(x.name)}: ${x.off ? 'вимкнено' : 'рахуємо'}</span><button data-bonus="${esc(x.name)}" data-off="${x.off ? '' : 1}">${x.off ? 'Увімкнути' : 'Вимкнути'}</button></div>`).join('')}</section>`;
       h += dad();
     }
     return h;
@@ -228,7 +229,7 @@ const V = {
 };
 
 const dad = () => `<section class="card"><h2>Доступ для тата</h2>${dadCode ? `<p class="bigcode">${dadCode}</p><p class="msg">Код одноразовий, діє годину. Лише перегляд.</p>` : '<div class="pad"><button class="btn" data-pair>Створити код</button></div>'}</section>`;
-const rateText = () => { const r = String(S.usd?.rate || S.rate).replace('.', ','); return S.usd ? `${r} (НБУ, ${dm(S.usd.date)})` : `${r} (з таблиці)`; };
+const rateText = () => String(C.rate(S)).replace('.', ',');
 
 const parsed = p => `${p.bad.length ? `<p class="msg"><span style="color:var(--neg)">Не розпізнано:</span> ${p.bad.map(esc).join('; ')}</p>` : ''}<table><tr><th>Готівка</th><th>₴</th></tr>${P.map(i => row('№' + (i + 1), z(p.cash[i]))).join('') + row('Пилосос', z(p.vac))}</table>${grand('Готівка всього', p.cash.reduce((a, b) => a + b, p.vac))}`;
 
@@ -353,7 +354,7 @@ document.addEventListener('submit', async ev => {
   } else if (kind === 'rate') {
     const n = num(v('v'));
     if (!(n > 1 && n < 1000)) { err.textContent = 'Введіть курс, наприклад 45,3.'; return; }
-    save([{ op: 'rate', month: setMon, value: n }]);
+    save([{ op: 'rate', month: C.RATE_KEY, value: n }]);
   } else if (kind === 'gate') {
     if (!api) { err.textContent = 'Застосунок ще не з\'єднано з таблицею.'; return; }
     const btn = F.querySelector('button'); btn.disabled = true; btn.textContent = 'Відкриваю…';

@@ -4,6 +4,10 @@ export const NUM = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 
 
 export const load = s => ({ ...s, days: s.days || {}, over: s.over || {}, tr: s.tr || {}, bonusOff: s.bonusOff || {}, rates: s.rates || {} });
 
+/** Один курс долара на все: вводить власник; доки не ввів, останній курс зі старої таблиці. Сервер зберігає курси за місяцями, тож беремо службовий місяць. */
+export const RATE_KEY = '2000-01';
+export const rate = s => s.rates[RATE_KEY] || s.rate;
+
 /** Дані кас і повідомлень разом із перенесеннями, але без ручних виправлень. */
 export function auto(s, d) {
   const b = s.days[d] || {}, e = {};
@@ -57,7 +61,6 @@ export function month(s, m) {
     t.wash += wash(e); t.cafe += cafe(e); t.cash += cash(e); t.card += card(e);
     for (const k of ['cards', 'cardsQ', 'hand', 'handQ', 'acc', 'accQ']) t[k] += e[k];
   }
-  t.rate = s.rates[m] || s.rate;
   return t;
 }
 
