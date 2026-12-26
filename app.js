@@ -2,6 +2,7 @@ import { API } from './config.js';
 import * as C from './calc.js';
 import { FONTS, fontById, loadFonts, applyFont } from './fonts.js';
 
+const VER = '1.5.0'; // та сама, що у sw.js
 const $ = id => document.getElementById(id);
 const app = $('app'), nav = $('nav');
 const P = C.POSTS;
@@ -75,7 +76,9 @@ function accept(s) {
 }
 async function refresh() {
   if (!token || busy) return;
+  document.body.classList.add('load');
   try { const s = await call({ action: 'state' }); if (!busy) accept(s); } catch (e) { if (e.message !== 'unauthorized') offline = true; }
+  document.body.classList.toggle('load', busy);
   if (!edit && !form && !move && !app.contains(document.activeElement?.closest('input,select,textarea'))) draw();
 }
 /** Зберегти зміни; true, якщо сервер прийняв. */
@@ -109,7 +112,7 @@ function monStrip() {
   return `<div class="strip" data-strip="mon">${h}</div>`;
 }
 const mix = (a, b, mx = a + b) => `<div class="mix"><b class="w" style="--v:${mx ? a / mx * 100 : 0}%"></b><b class="k" style="--v:${mx ? b / mx * 100 : 0}%"></b></div>`;
-const hero = (l, a, b, u = '₴') => `<div class="hero"><p>${l}</p><div class="big"><span data-t="all">${f(a + b)}</span><i> ${u}</i></div>${mix(a, b)}</div><div class="two"><div class="card tile"><span class="dot w">Мийка</span><b><span data-t="wash">${f(a)}</span> ${u}</b></div><div class="card tile"><span class="dot k">Кафе</span><b><span data-t="cafe">${f(b)}</span> ${u}</b></div></div>`;
+const hero = (l, a, b, u = '₴') => `<div class="hero"><p>${l}</p><div class="big"><span class="n" data-t="all">${f(a + b)}</span><i> ${u}</i></div>${mix(a, b)}</div><div class="two"><div class="card tile"><span class="dot w">Мийка</span><b><span data-t="wash">${f(a)}</span> ${u}</b></div><div class="card tile"><span class="dot k">Кафе</span><b><span data-t="cafe">${f(b)}</span> ${u}</b></div></div>`;
 const grand = (t, n, k) => `<div class="grand"><span>${t}</span><b><span ${k ? `data-t="${k}"` : ''}>${f(n)}</span> ₴</b></div>`;
 const own = () => S.role === 'owner';
 
@@ -123,7 +126,7 @@ function current() {
 const totals = e => ({ all: C.wash(e) + C.cafe(e), wash: C.wash(e), cafe: C.cafe(e), wash2: C.wash(e), cafe2: C.cafe(e), sc: C.cash(e), sk: C.card(e), sa: C.cash(e) + C.card(e), vac: e.vac, ...Object.fromEntries(P.map(i => ['p' + i, e['p' + 2 * i] + e['p' + (2 * i + 1)]])) });
 
 /** Попередження про неповні дані Checkbox. */
-const warns = b => (!own() || edit ? '' : (b.partial ? '<p class="warn">Checkbox мийки за цей період ще не зібрано. Картки клієнта, аксесуари й ручні мийки впишіть через «Виправити цей день».</p>' : '') + (b.unknown ? `<p class="warn">У Checkbox є невідомий товар на ${f(b.unknown)} ₴. Його не враховано. Подробиці у вкладці «Деталі».</p>` : ''));
+const warns = b => (!own() || edit ? '' : (b.partial ? '<p class="warn">Checkbox мийки за цей період ще не зібрано. Картки клієнта, аксесуари й ручні мийки впишіть через «Виправити будь-яку суму».</p>' : '') + (b.unknown ? `<p class="warn">У Checkbox є невідомий товар на ${f(b.unknown)} ₴. Його не враховано. Подробиці у вкладці «Деталі».</p>` : ''));
 /** Рядки таблиці кафе: хто на зміні й підтвердження. */
 function admRows(o) {
   const adm = C.admin(S, day), chosen = edit && edit.adm !== undefined ? edit.adm : adm.name;
@@ -137,7 +140,7 @@ function fixes(e, b, o) {
   const L = Object.keys(o).filter(k => LB[k] && !(k === 'adm' && !b.adm)).map(k => `<div class="fix"><span>${LB[k]}: <s>${val(k, k in e ? b[k] || 0 : b[k])}</s> → ${val(k, o[k])}</span>${own() ? `<button data-undo="${k}">Повернути</button>` : ''}</div>`)
     .concat((S.tr[day] || []).map(x => `<div class="fix"><span>З кафе в мийку, ${LB[x.to].toLowerCase()}: ${f(x.sum)} ₴${x.note ? `<br><small>${esc(x.note)}</small>` : ''}</span>${own() ? `<button data-tr="${esc(x.id)}">Повернути</button>` : ''}</div>`));
   return (L.length ? `<section class="card"><h2>Ручні виправлення</h2>${L.join('')}</section>` : '') +
-    (own() ? `<button class="btn" data-edit>Виправити цей день</button>${S.msgs[day] ? '<button class="btn" data-form>Змінити повідомлення менеджера</button>' : ''}<button class="btn" data-move>Перенести з кафе в мийку</button>` : '');
+    (own() ? `<section class="card"><button class="nx" data-edit><span>Виправити будь-яку суму</span><span>${chev}</span></button>${S.msgs[day] ? `<button class="nx" data-wiz="cash"><span>Змінити зведення мийки</span><span>${chev}</span></button>` : ''}<button class="nx" data-move><span>Перенести з кафе в мийку</span><span>${chev}</span></button></section>` : '');
 }
 const noWash = () => (day === S.today ? 'Зведення за сьогодні ще немає.' : 'Цього дня зведення по мийці не було. Виторг увійде в наступне.');
 const since = b => { const p = C.prevWash(S, day); return b.wash && p && C.addDays(p, 1) !== day ? `Сума від попереднього зведення, ${dm(p)}` : ''; };
@@ -185,7 +188,7 @@ function steps(L) {
     if (x.k === 'card' && !L[1].off) a = x.ok ? '<button class="lnk" data-wiz="card">Змінити</button>' : cashOk ? `<button class="btn ${pri}" data-wiz="card">Вписати суми</button>` : '';
     if (x.k === 'adm') { const names = [...S.admins].sort((p, q) => (q === x.a.name) - (p === x.a.name)); a = x.ok ? names.filter(n => n !== x.a.name).map(n => `<button class="lnk" data-adm="${esc(n)}">Змінити на: ${esc(n)}</button>`).join('') : `<div class="two">${names.map((n, j) => `<button class="btn ${j ? '' : pri}" data-adm="${esc(n)}">${esc(n)}</button>`).join('')}</div>`; }
     if (x.k === 'book') a = `<button class="btn ${pri}" data-v="book">Відкрити звіт</button>`;
-    return `<section class="step ${x.ok ? 'done' : ''} ${i === hot ? 'hot' : ''}"><span class="mk" role="img" aria-label="${x.ok ? 'Готово' : 'Не зроблено'}">${x.ok ? tick : ''}</span><div><h3>${x.t}</h3><p>${x.s}</p>${a}</div></section>`;
+    return `<section data-task="${x.k}" class="step ${x.ok ? 'done' : ''} ${i === hot ? 'hot' : ''}"><span class="mk" role="img" aria-label="${x.ok ? 'Готово' : 'Не зроблено'}">${x.ok ? tick : ''}</span><div><h3>${x.t}</h3><p>${x.s}</p>${a}</div></section>`;
   }).join('');
 }
 function week() {
@@ -199,8 +202,8 @@ const V = {
     const title = all ? 'День готовий' : day === S.today ? 'Сьогодні' : 'Справи дня';
     let h = head(`<label>${title}`, `${cap(fmt(day, { weekday: 'long' }))}, ${dm(day)} ▾</small><input type="date" id="go" aria-label="Обрати дату" min="${C.firstDay(S)}" max="${S.today}" value="${day}"></label><small hidden>`, day !== S.today && 'Сьогодні');
     if (!all) return `${h}<div class="cnt">${prog(L)}<p>Готово ${n} з ${L.length}</p></div>${warns(S.days[day] || {})}${steps(L)}${week()}`;
-    h += `<section class="gold"><p>Виторг за день</p><div class="big">${f(a + b)} ₴</div><div class="sp"><span>Мийка<b>${f(a)}</b></span><span>Кафе${adm ? `, ${esc(adm)}` : ''}<b>${f(b)}</b></span></div></section>${warns(S.days[day] || {})}`;
-    h += `<section class="card"><button class="nx" data-d="${day}"><span>Весь день докладно<small>Готівка ${f(C.cash(e) + e.cc)}, картка ${f(C.card(e) + e.ck)}</small></span><span>${chev}</span></button><button class="nx" data-edit><span>Виправити щось</span><span>${chev}</span></button><button class="nx" data-move><span>З кафе в мийку</span><span>${chev}</span></button></section>`;
+    h += `<section class="gold"><p>Виторг за день</p><div class="big"><span class="n">${f(a + b)}</span> ₴</div><div class="sp"><span>Мийка<b>${f(a)}</b></span><span>Кафе${adm ? `, ${esc(adm)}` : ''}<b>${f(b)}</b></span></div></section>${warns(S.days[day] || {})}`;
+    h += `<section class="card"><button class="nx" data-d="${day}"><span>Весь день докладно<small>Готівка ${f(C.cash(e) + e.cc)}, картка ${f(C.card(e) + e.ck)}</small></span><span>${chev}</span></button></section>`;
     return `${h}<details class="card"><summary>Кроки дня${chev}</summary>${steps(L)}</details>${week()}`;
   },
 
@@ -213,7 +216,7 @@ const V = {
       h += i ? `<div class="top fm"><h1><small>${mName(m)} ${m.slice(0, 4)}</small>${f(t.wash + t.cafe)} ₴</h1></div>` : `<div class="top"><h1><small>${mName(m)} ${m.slice(0, 4)}</small>${f(t.wash + t.cafe)} ₴</h1><div class="act"><label class="now pick">Місяць ▾<select id="feedMon" aria-label="Обрати місяць">${opts}</select></label>${gear}</div></div>`;
       if (D[0] && D[0][0] === S.today) {
         const [d, a, b] = D.shift(), left = own() ? tasks(d).filter(x => !x.ok).length : 0;
-        h += `<button class="card tod" data-d="${d}"><span class="sp"><b>Сьогодні, ${dm(d)}</b>${!own() ? '' : left ? `<em class="wait">Ще справ: ${left}</em>` : `<em>${tick}Готово</em>`}</span><span class="big">${f(a + b)}<i> ₴</i></span>${mix(a, b)}<span class="sp"><span class="dot w">Мийка ${f(a)}</span><span class="dot k">Кафе ${f(b)}</span></span></button>`;
+        h += `<button class="card tod" data-d="${d}"><span class="sp"><b>Сьогодні, ${dm(d)}</b>${!own() ? '' : left ? `<em class="wait">Ще справ: ${left}</em>` : `<em>${tick}Готово</em>`}</span><span class="big"><span class="n">${f(a + b)}</span><i> ₴</i></span>${mix(a, b)}<span class="sp"><span class="dot w">Мийка ${f(a)}</span><span class="dot k">Кафе ${f(b)}</span></span></button>`;
       }
       h += `<div class="feed">${D.filter(x => x[1] + x[2]).map(([d, a, b]) => `<button data-d="${d}" aria-label="${dm(d)}, ${f(a + b)} гривень"><span class="dn">${+d.slice(8)}<small>${fmt(d, { weekday: 'short' })}</small></span><span>${mix(a, b, mx)}<small>${a ? `Мийка ${f(a)} · Кафе ${f(b)}` : `Кафе ${f(b)}, без зведення мийки`}</small></span><b>${f(a + b)}</b></button>`).join('') || (m === S.today.slice(0, 7) ? '' : '<p class="note">Записів немає.</p>')}</div>`;
     }
@@ -223,7 +226,7 @@ const V = {
   rcpt() {
     const e = C.eff(S, day), b = S.days[day] || {}, o = S.over[day] || {}, w = C.wash(e), k = C.cafe(e), prev = C.addDays(day, -1), next = C.addDays(day, 1), s = since(b);
     const v = x => (x in o ? `<mark>${f(e[x])}</mark>` : f(e[x])), li = (l, r, cls = '') => `<li class="${cls}"><span>${l}</span><i></i><b>${r}</b></li>`;
-    let h = `<div class="top rc"><button class="ico" data-feed aria-label="До стрічки">${ic('<path d="M15 5l-7 7 7 7"/>')}</button><h1>${cap(fmt(day, { weekday: 'long' }))}<small>${dm(day)} ${day.slice(0, 4)}</small></h1>${own() ? `<button class="ico" data-edit aria-label="Виправити цей день">${ic('<path d="M4 20h4L19 9l-4-4L4 16z"/>')}</button>` : '<span class="ico"></span>'}</div>`;
+    let h = `<div class="top rc"><button class="ico" data-feed aria-label="До стрічки">${ic('<path d="M15 5l-7 7 7 7"/>')}</button><h1><label>${cap(fmt(day, { weekday: 'long' }))}<small>${dm(day)} ${day.slice(0, 4)} ▾</small><input type="date" id="go" aria-label="Обрати дату" min="${C.firstDay(S)}" max="${S.today}" value="${day}"></label></h1><span class="ico"></span></div>`;
     h += `<section class="chek"><h2><span class="dot w">Мийка</span>${b.wash || w ? '<small>готівка + картка</small>' : ''}</h2>`;
     if (b.wash || w) h += `${s ? `<p>${s}</p>` : ''}<ul>${P.map(i => li(`№${i + 1} <small>${v('p' + 2 * i)} + ${v('p' + (2 * i + 1))}</small>`, f(e['p' + 2 * i] + e['p' + (2 * i + 1)]))).join('')}${li('Пилосос <small>готівка</small>', v('vac'))}${['hand', 'cards', 'acc'].map(x => li(`${LB[x]} <small>${v(x + 'Q')} шт.</small>`, v(x))).join('')}${li('Мийка всього', f(w), 'sum')}</ul>`;
     else h += `<p>${noWash()}</p>`;
@@ -238,7 +241,7 @@ const V = {
     const e = C.eff(S, day), b = S.days[day] || {}, o = S.over[day] || {}, w = C.wash(e), k = C.cafe(e), s = since(b);
     const v = x => (x in o ? `<mark>${f(e[x])}</mark>` : f(e[x])), ln = (l, x) => `<span class="sp"><span>${l}</span><span>${x}</span></span>`;
     let h = dayHead(dm(day), `${fmt(day, { weekday: 'long' })}, ${day.slice(0, 4)}`);
-    h += `<section class="gold"><p>Мийка</p><div class="big">${f(w)} ₴</div><p>${b.wash || w ? `Готівка ${f(C.cash(e))} · картка ${f(C.card(e))} · інше ${f(e.hand + e.cards + e.acc)}` : noWash()}</p><div class="sp"><span>Кафе<b>${f(k)}</b></span><span>Разом<b data-t="all">${f(w + k)}</b></span></div></section>`;
+    h += `<section class="gold"><p>Мийка</p><div class="big"><span class="n">${f(w)}</span> ₴</div><p>${b.wash || w ? `Готівка ${f(C.cash(e))} · картка ${f(C.card(e))} · інше ${f(e.hand + e.cards + e.acc)}` : noWash()}</p><div class="sp"><span>Кафе<b>${f(k)}</b></span><span>Разом<b data-t="all">${f(w + k)}</b></span></div></section>`;
     if (own() && !b.wash) h += `<button class="btn ${day === S.today ? 'pri' : ''}" data-paste>Ввести зведення мийки</button>`;
     if (s) h += `<p class="note">${s}</p>`;
     if (b.wash || w) h += `<div class="two">${P.map(i => `<section class="card post"><h3>Пост №${i + 1}</h3><b>${f(e['p' + 2 * i] + e['p' + (2 * i + 1)])}</b>${ln('Готівка', v('p' + 2 * i)) + ln('Картка', v('p' + (2 * i + 1)))}</section>`).join('')}<section class="card post"><h3>Пилосос</h3><b>${v('vac')}</b>${ln('Лише готівка', '')}</section></div><div class="three">${['hand', 'cards', 'acc'].map(x => `<section class="card post"><h3>${LB[x]}</h3><b>${v(x)}</b><span>${v(x + 'Q')} шт.</span></section>`).join('')}</div>`;
@@ -251,7 +254,7 @@ const V = {
     const L = tasks(form.date), at = form.step === 'card' ? 2 : 1, cash = form.cash.reduce((a, x) => a + (num(x) || 0), num(form.vac) || 0), prev = C.prevWash(S, form.date);
     const h = `<div class="cnt"><p>${dm(form.date)}. Крок ${at + 1} з ${L.length}</p><div class="prog">${L.map((x, i) => `<i class="${i === at ? 'hot' : x.ok ? 'ok' : ''}"></i>`).join('')}</div></div>`, err = '<p class="err" id="fe" role="alert"></p>';
     if (form.step === 'paste') return `${h}<h1 class="q">Повідомлення менеджера<small>Скопіюйте його у Viber і вставте сюди. Суми розберемо самі.</small></h1><textarea name="text" aria-label="Повідомлення менеджера" placeholder="1 пост 1120&#10;2 пост 2560&#10;Пилосос 300">${esc(form.text)}</textarea>${err}`;
-    if (form.step === 'cash') return `${h}<h1 class="q">Готівка збігається?<small>Прочитали з повідомлення. Торкніться суми, щоб виправити.</small></h1>${form.bad.length ? `<p class="warn">Не розпізнано: ${form.bad.map(esc).join('; ')}</p>` : ''}<section class="card inp">${P.map(i => `<label><span>Пост №${i + 1}</span><input data-w="${i}" inputmode="numeric" placeholder="0" value="${esc(form.cash[i])}"></label>`).join('')}<label><span>Пилосос</span><input data-w="vac" inputmode="numeric" placeholder="0" value="${esc(form.vac)}"></label></section><div class="grand flat"><span>Разом готівка</span><b><span id="wsum">${f(cash)}</span> ₴</b></div>${err}<button class="btn" data-step="paste">Вставити інше повідомлення</button>`;
+    if (form.step === 'cash') return `${h}<h1 class="q">Готівка збігається?<small>Прочитали з повідомлення. Торкніться суми, щоб виправити.</small></h1>${form.bad.length ? `<p class="warn">Не розпізнано: ${form.bad.map(esc).join('; ')}</p>` : ''}<section class="card inp">${P.map(i => `<label><span>Пост №${i + 1}</span><input data-w="${i}" inputmode="numeric" placeholder="0" value="${esc(form.cash[i])}"></label>`).join('')}<label><span>Пилосос</span><input data-w="vac" inputmode="numeric" placeholder="0" value="${esc(form.vac)}"></label></section><div class="grand flat"><span>Разом готівка</span><b><span id="wsum">${f(cash)}</span> ₴</b></div>${err}<button class="btn" data-step="paste">Вставити інше повідомлення</button>${S.msgs[form.date] ? '<button class="btn del" data-unmsg>Видалити це зведення</button>' : ''}`;
     return `${h}<h1 class="q">Картка за постами<small>Із ProCheck${prev ? `, чеки після ${dm(prev)}` : ''}. Де нових чеків немає, лишіть порожнім.</small></h1><section class="card"><table><tr><th>Пост</th><th>Картка, ₴</th><th>№ чека</th></tr>${P.map(i => row(`№${i + 1} <small>…${esc(S.posts[i].prro)}</small>`, `<input data-c="${i}" inputmode="decimal" aria-label="Пост №${i + 1}, картка" value="${esc(form.card[i])}">`, `<input data-r="${i}" inputmode="numeric" maxlength="4" aria-label="Пост №${i + 1}, номер чека" placeholder="${esc(prev ? C.recNo(S, prev, i) : '')}" value="${esc(form.r[i])}">`)).join('')}</table></section>${err}`;
   },
 
@@ -263,8 +266,7 @@ const V = {
     const q = k => row(LB[k], (edit ? inp(k + 'Q', 'q') : k + 'Q' in o ? `<mark>${f(e[k + 'Q'])}</mark>` : z(e[k + 'Q'])) + '<small>шт.</small>', c(k));
     const tt = k => `<span data-t="${k}">${f(t[k])}</span>`;
     let h = dayHead(dm(day), `${fmt(day, { weekday: 'long' })}, ${day.slice(0, 4)}`) + hero('Виторг за день', t.wash, t.cafe);
-    if (own() && !edit && !b.wash) h += `<button class="btn ${day === S.today ? 'pri' : ''}" data-form>Ввести зведення мийки</button>`;
-    if (own() && !edit && bookDue()) h += `<button class="btn" data-v="book">Звіт бухгалтеру за ${mName(bookMonth()).toLowerCase()}</button>`;
+    if (own() && !edit && !b.wash) h += `<button class="btn ${day === S.today ? 'pri' : ''}" data-paste>Ввести зведення мийки</button>`;
     h += '<section class="card"><h2><span class="dot w">Мийка</span></h2>';
     if (b.wash || t.wash || edit) {
       if (b.wash && prev && C.addDays(prev, 1) !== day) h += `<p class="msg">Сума від попереднього зведення, ${dm(prev)}</p>`;
@@ -281,14 +283,6 @@ const V = {
     return `<div class="top"><h1>З кафе в мийку<small>${dm(day)}. У кафе: готівка ${f(e.cc)} ₴, картка ${f(e.ck)} ₴</small></h1></div><section class="card"><form style="padding-top:16px" data-f="tr"><label>Сума<input name="a" inputmode="decimal" placeholder="60"></label><label>Кількість, шт.<input name="q" inputmode="numeric" placeholder="1"></label><label>Звідки<select name="from"><option value="cc">Кафе, готівка</option><option value="ck">Кафе, картка</option></select></label><label>Куди<select name="to"><option value="acc">Аксесуари</option><option value="cards">Картки клієнта</option><option value="hand">Ручні мийки</option></select></label><label>Коментар<input name="n" maxlength="300" placeholder="Не працював термінал мийки"></label><p class="err" role="alert"></p></form></section>`;
   },
 
-  form() {
-    const p = C.parseMessage(form.text), prev = C.prevWash(S, form.date);
-    return `<div class="top"><h1>Зведення мийки<small>${dm(form.date)}</small></h1></div>
-    <section class="card"><h2>Повідомлення менеджера</h2><form data-f="msg"><label>Дата<input type="date" name="date" min="${C.firstDay(S)}" max="${S.today}" value="${form.date}" required></label><label>Скопіюйте з Viber і вставте сюди<textarea name="text" placeholder="1 пост 1120&#10;2 пост 2560&#10;Пилосос 300">${esc(form.text)}</textarea></label></form><div id="parsed">${parsed(p)}</div></section>
-    <section class="card"><h2>Картка за постами</h2><p class="msg">Поки ProCheck не підключено: сума карткою ${prev ? `після ${dm(prev)}` : ''} і останні 4 цифри чека. Немає нових чеків: лишіть порожнім.</p><table><tr><th>Пост</th><th>Картка, ₴</th><th>№ чека</th></tr>${P.map(i => row('№' + (i + 1), `<input data-c="${i}" inputmode="decimal" aria-label="Пост №${i + 1}, картка" value="${esc(form.card[i])}">`, `<input data-r="${i}" inputmode="numeric" maxlength="4" aria-label="Пост №${i + 1}, номер чека" placeholder="${esc(prev ? C.recNo(S, prev, i) : '')}" value="${esc(form.r[i])}">`)).join('')}</table></section>
-    ${S.msgs[form.date] ? '<button class="btn" data-unmsg>Видалити це зведення</button>' : ''}<p class="err" id="fe" role="alert"></p>`;
-  },
-
   mon() {
     const t = C.month(S, mon), dates = C.datesOf(mon).filter(d => d <= S.today), sum = d => { const e = C.eff(S, d); return C.wash(e) + C.cafe(e); }, sums = Object.fromEntries(dates.map(d => [d, sum(d)]));
     const now = mon === S.today.slice(0, 7);
@@ -297,6 +291,7 @@ const V = {
     h += `<section class="card"><h2><span class="dot w">Мийка</span></h2><table>${row('Готівка', f(t.cash)) + row('Картка', f(t.card)) + row(q('cardsQ', 'Картки клієнта'), f(t.cards)) + row(q('handQ', 'Ручні мийки'), f(t.hand)) + row(q('accQ', 'Аксесуари'), f(t.acc)) + row(`У доларах <small>курс ${rateText()}</small>`, '$' + f(t.wash / C.rate(S)))}</table>${grand('Мийка всього', t.wash)}</section>`;
     const B = C.bonus(S, mon), unsure = B.reduce((a, x) => a + x.unsure, 0);
     h += `<section class="card"><h2><span class="dot k">Кафе</span></h2><table><tr><th>Адміністратор</th><th>Зміни, ₴</th><th>Бонус 10%</th></tr>${B.map(x => row(esc(x.name), f(x.total), x.off ? '<span class="z">не рахуємо</span>' : f(x.sum))).join('')}${B.none ? row('Не вказано', f(B.none), '') : ''}</table>${unsure ? `<p class="msg">Днів без підтвердженого адміністратора: ${unsure}</p>` : ''}${grand('Кафе всього', t.cafe)}</section>`;
+    if (own()) h += `<section class="card"><button class="nx" data-v="book"><span>Звіт бухгалтеру<small>За ${mName(now ? bookMonth() : mon).toLowerCase()}, текст для Viber</small></span><span>${chev}</span></button></section>`;
     h += `<details class="card" data-days ${daysOpen ? 'open' : ''}><summary>Дні місяця${chev}</summary>${dates.slice().reverse().filter(d => sums[d]).map(d => { const e = C.eff(S, d); return `<button class="li" data-d="${d}"><span>${fmt(d, { day: 'numeric', month: 'long', weekday: 'short' })}</span><small>Мийка ${f(C.wash(e))} · Кафе ${f(C.cafe(e))}</small><b>${f(sums[d])}</b></button>`; }).join('') || '<p class="msg">Записів ще немає.</p>'}</details>`;
     return h;
   },
@@ -323,9 +318,9 @@ const V = {
       for (let m = S.today.slice(0, 7); m >= C.firstDay(S).slice(0, 7); m = mShift(m, -1)) opts += `<option value="${m}" ${m === setMon ? 'selected' : ''}>${mName(m)} ${m.slice(0, 4)}</option>`;
       h += `<section class="card"><h2>Курс долара</h2><form data-f="rate"><label>Гривень за 1 $. За ним рахуються всі суми в доларах<input name="v" inputmode="decimal" value="${rateText()}"></label><p class="err" role="alert"></p><button class="btn">Зберегти курс</button></form></section>`;
       h += `<section class="card"><h2>Бонуси за місяць</h2><div class="pad"><select id="setMon" aria-label="Місяць">${opts}</select></div>${B.map(x => `<div class="fix"><span>Бонус, ${esc(x.name)}: ${x.off ? 'вимкнено' : 'рахуємо'}</span><button data-bonus="${esc(x.name)}" data-off="${x.off ? '' : 1}">${x.off ? 'Увімкнути' : 'Вимкнути'}</button></div>`).join('')}</section>`;
-      h += `<section class="card"><button class="nx" data-v="book"><span>Звіт бухгалтеру</span><span>раз на місяць${chev}</span></button></section>`;
       h += dad();
     }
+    h += `<p class="note">Версія ${VER}</p>`;
     return h;
   },
 
@@ -394,8 +389,6 @@ const openBook = month => ({ month, posts: P.map(i => String((S.book.items[month
 const bookSums = () => { const v = book.posts.map(num); return v.every(n => n !== null && !Number.isNaN(n)) ? v : null; };
 const bookText = () => { const x = S.book.items[book.month], v = bookSums(); return x?.cafe && v ? C.bookText(S.book.tpl, book.month, x, v) : ''; };
 
-const parsed = p => `${p.bad.length ? `<p class="msg"><span style="color:var(--neg)">Не розпізнано:</span> ${p.bad.map(esc).join('; ')}</p>` : ''}<table><tr><th>Готівка</th><th>₴</th></tr>${P.map(i => row('№' + (i + 1), z(p.cash[i]))).join('') + row('Пилосос', z(p.vac))}</table>${grand('Готівка всього', p.cash.reduce((a, b) => a + b, p.vac))}`;
-
 const T = [['tasks', 'Справи', '<path d="M4 6l2 2 3-4M4 16l2 2 3-4M13 7h7M13 17h7"/>'], ['feed', 'Стрічка', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['day', 'День', '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/>'], ['mon', 'Місяць', '<path d="M5 5h3v3H5zM11 5h3v3h-3zM17 5h3v3h-3zM5 11h3v3H5zM11 11h3v3h-3zM17 11h3v3h-3zM5 17h3v3H5zM11 17h3v3h-3z"/>'], ['year', 'Рік', '<path d="M5 20v-6M12 20V5M19 20v-9"/>'], ['dbg', 'Деталі', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>']];
 const TABS = () => (look() === 'feed' ? ['tasks', 'feed', 'plus', 'mon'] : ['tasks', 'day', 'mon', 'year', 'dbg']).filter(k => own() || !['tasks', 'plus', 'dbg'].includes(k));
 function tabs() {
@@ -403,19 +396,22 @@ function tabs() {
   return TABS().map(k => {
     if (k === 'plus') return `<button class="plus" data-plus aria-label="Додати">${ic('<path d="M12 5v14M5 12h14"/>')}</button>`;
     const [, t, p] = T.find(x => x[0] === (feed && k === 'mon' ? 'year' : k));
-    return `<button data-v="${k}" ${k === on ? 'aria-current="page"' : ''}>${ic(p)}${feed && k === 'mon' ? 'Підсумки' : t}</button>`;
+    return `<button data-v="${k}" ${k === on ? 'aria-current="page"' : ''}>${ic(p)}${feed && k === 'mon' ? 'Підсумки' : t}${k === 'tasks' && view !== 'tasks' && tasks(S.today).some(x => !x.ok) ? '<i class="bdg" role="img" aria-label="є незроблені справи"></i>' : ''}</button>`;
   }).join('');
 }
 const sheet = () => { const it = (a, p, t, s, c = '') => `<button class="ad ${c}" ${a}><i>${ic(p)}</i><span>${t}<small>${s}</small></span></button>`, d = dm(day); return `<dialog id="sheet" aria-label="Що додати?"><h2>Що додати?</h2>${it('data-paste', '<path d="M4 5h16v11H9l-5 4z"/>', 'Зведення мийки', `Повідомлення менеджера за ${d}`, 'first') + it('data-edit', '<path d="M4 20h4L19 9l-4-4L4 16z"/>', 'Виправити суму', `За ${d}. Інший день спершу відкрийте у стрічці`) + it('data-move', '<path d="M4 8h15l-4-4M20 16H5l4 4"/>', 'З кафе в мийку', 'Якщо пробили не на той термінал') + it('data-v="book"', '<path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7"/>', 'Звіт бухгалтеру', 'Текст за місяць, готовий для Viber')}<button class="btn" data-close>Закрити</button></dialog>`; };
 function draw() {
+  app.className = '';
+  document.body.classList.toggle('load', busy);
   if (!token) { app.innerHTML = V.gate(); nav.hidden = true; return; }
-  if (!S) { app.innerHTML = `<div class="gate"><h1>Зведення</h1><p>${offline ? 'Немає зв\'язку.' : 'Завантажую…'}</p>${offline ? '<button class="btn" data-retry>Спробувати ще раз</button>' : ''}</div>`; nav.hidden = true; return; }
-  app.innerHTML = (offline ? `<p class="warn">Немає зв'язку. Цифри станом на ${clock(S.at)}.<button data-retry>Оновити</button></p>` : '') + (form ? (form.step ? V.wiz() : V.form()) : move ? V.move() : edit ? V.day() : V[view]()) + (plus ? sheet() : '');
+  if (!S) { app.innerHTML = `<div class="gate"><h1>Зведення</h1>${offline ? '<p>Немає зв\'язку.</p>' : '<div class="sk" role="status" aria-label="Завантажую"><i></i><i></i><i></i></div>'}${offline ? '<button class="btn" data-retry>Спробувати ще раз</button>' : ''}</div>`; nav.hidden = true; return; }
+  app.innerHTML = (offline ? `<p class="warn">Немає зв'язку. Цифри станом на ${clock(S.at)}.<button data-retry>Оновити</button></p>` : '') + (form ? V.wiz() : move ? V.move() : edit ? V.day() : V[view]()) + (plus ? sheet() : '');
   if (plus) $('sheet').showModal();
   nav.hidden = false;
   const sub = edit || form || move;
   nav.className = sub ? 'bar' : '';
-  nav.innerHTML = sub ? `<button class="btn" data-cancel ${busy ? 'disabled' : ''}>Скасувати</button><button class="btn pri" data-save ${busy ? 'disabled' : ''}>${busy ? 'Зберігаю…' : move ? 'Перенести' : form?.step ? wizBtn() : 'Зберегти'}</button>` : tabs();
+  nav.innerHTML = sub ? `<button class="btn" data-cancel ${busy ? 'disabled' : ''}>Скасувати</button><button class="btn pri" data-save ${busy ? 'disabled' : ''}>${busy ? 'Зберігаю…' : move ? 'Перенести' : form ? wizBtn() : 'Зберегти'}</button>` : tabs();
+  countUp(); cheer();
   const strip = app.querySelector('.strip'), cur = strip?.querySelector('[aria-current]');
   if (cur) {
     // та сама стрічка лишається, де її гортали, і плавно під'їжджає до обраного
@@ -426,7 +422,31 @@ function draw() {
   }
 }
 let stripAt = {};
-const go = () => { dadCode = ''; draw(); scrollTo(0, 0); };
+/** Перейти на інший екран. dir: 'r' глибше або вперед, 'l' назад, 'u' сусідня вкладка. */
+const go = (dir = 'u') => { dadCode = ''; draw(); scrollTo(0, 0); app.className = 'a-' + dir; };
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let shown = null; // головна сума, яку зараз видно: від неї добігаємо до нової
+function countUp() {
+  const el = app.querySelector('.big .n');
+  if (!el || edit) return;
+  const to = +el.textContent.replace('−', '-').replace(/[^\d-]/g, ''), from = shown ?? 0, t0 = performance.now();
+  shown = to;
+  if (from === to || calm()) return;
+  const tick = t => { const k = Math.min(1, (t - t0) / 450); if (!el.isConnected) return; el.textContent = f(from + (to - from) * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(tick); };
+  el.textContent = f(from); requestAnimationFrame(tick);
+}
+let wasOk = { d: '', ok: [] };
+/** Щойно зроблена справа підстрибує, а коли готово все, пробігає душ. */
+function cheer() {
+  if (view !== 'tasks' || form || edit || move) return;
+  const L = tasks(day), ok = L.filter(x => x.ok).map(x => x.k), same = wasOk.d === day, fresh = same ? ok.filter(k => !wasOk.ok.includes(k)) : [];
+  wasOk = { d: day, ok };
+  fresh.forEach(k => app.querySelector(`[data-task=${k}]`)?.classList.add('just'));
+  if (!fresh.length || ok.length < L.length || calm()) return;
+  const w = document.createElement('div'); w.className = 'rain'; w.setAttribute('aria-hidden', 'true');
+  w.innerHTML = Array.from({ length: 22 }, (_, i) => `<i style="left:${(i * 37 + 5) % 100}%;--d:${(i * 53) % 420}ms;--s:${.6 + (i * 29 % 60) / 100}"></i>`).join('');
+  document.body.append(w); setTimeout(() => w.remove(), 1900);
+}
 
 // ───── дії ─────
 async function saveEdit() {
@@ -437,17 +457,6 @@ async function saveEdit() {
   if (!ops.length) { edit = null; return go(); }
   if (await save(ops)) { edit = null; go(); } else edit = keep;
 }
-async function saveForm() {
-  const fail = t => { $('fe').textContent = t; $('fe').scrollIntoView({ block: 'center' }); };
-  if (!form.date || form.date > S.today) return fail('Оберіть дату, не пізнішу за сьогодні.');
-  const p = C.parseMessage(form.text), card = form.card.map(num);
-  if (card.some(x => Number.isNaN(x))) return fail('Сума карткою має бути числом.');
-  if (form.r.some(x => !/^\d{0,4}$/.test(x))) return fail('Номер чека: до 4 цифр.');
-  if (!form.text.trim()) return fail('Вставте повідомлення менеджера.');
-  if (p.bad.length === form.text.split('\n').filter(x => x.trim()).length) return fail('Не вдалося розібрати повідомлення. Приклад рядка: 1 пост 1120.');
-  const date = form.date;
-  if (await save([{ op: 'message', date, text: form.text, values: { cash: p.cash, vac: p.vac, card: card.map(x => x || 0), r: form.r } }])) { form = null; day = date; view = dayView(); go(); }
-}
 const wizBtn = () => ({ paste: 'Далі', cash: 'Так, далі' })[form.step] || (form.card.concat(form.r).some(x => x.trim()) ? 'Зберегти' : 'Нових чеків немає');
 /** Розібрати повідомлення в поля кроку; false, якщо в тексті немає жодної суми. */
 function readMsg(text) {
@@ -457,14 +466,14 @@ function readMsg(text) {
   return true;
 }
 function openWiz(step) {
-  openForm();
-  const m = S.msgs[day], e = C.auto(S, day), s = x => (x ? String(x) : '');
+  const m = S.msgs[day], b = S.days[day] || {}, e = C.auto(S, day), s = x => (x ? String(x) : '');
+  form = { date: day, ret: ['day', 'rcpt', 'dbg'].includes(view) ? view : 'tasks', text: m ? m.text : '', card: P.map(i => s(m ? m.values.card[i] : b['p' + (2 * i + 1)])), r: P.map(i => (m ? m.values.r[i] : b['r' + i]) || '') };
   Object.assign(form, { step, bad: m ? C.parseMessage(m.text).bad : [], cash: P.map(i => s(m ? m.values.cash[i] : e['p' + 2 * i])), vac: s(m ? m.values.vac : e.vac) });
-  go();
+  go('r');
 }
 async function saveWiz() {
   const fail = t => { $('fe').textContent = t; $('fe').scrollIntoView({ block: 'center' }); };
-  if (form.step === 'paste') return readMsg(form.text) ? go() : fail('Не вдалося розібрати повідомлення. Приклад рядка: 1 пост 1120.');
+  if (form.step === 'paste') return readMsg(form.text) ? go('r') : fail('Не вдалося розібрати повідомлення. Приклад рядка: 1 пост 1120.');
   const cash = form.cash.map(num), vac = num(form.vac), card = form.card.map(num), date = form.date;
   if ([...cash, vac].some(x => x !== null && !Number.isInteger(x))) { if (form.step !== 'cash') { form.step = 'cash'; draw(); } return fail('Готівка: ціле число без копійок.'); }
   if (card.some(x => Number.isNaN(x))) return fail('Сума карткою має бути числом.');
@@ -475,9 +484,9 @@ async function saveWiz() {
   const none = !form.card.concat(form.r).some(x => x.trim()), step = form.step, keep = form;
   if (!await save([{ op: 'message', date, text, values: { cash: cash.map(x => x || 0), vac: vac || 0, card: card.map(x => x || 0), r: form.r } }])) return;
   skip(date, 'cash', false);
-  day = date; view = 'tasks';
-  if (step === 'cash') { form = { ...keep, text, step: 'card' }; return go(); }
-  skip(date, 'card', none); form = null; go();
+  day = date; view = keep.ret;
+  if (step === 'cash') { form = { ...keep, text, step: 'card' }; return go('r'); }
+  skip(date, 'card', none); form = null; go('l');
 }
 /** «Вставити»: пробуємо взяти повідомлення з буфера, інакше поле для вставки. */
 async function paste() {
@@ -485,15 +494,8 @@ async function paste() {
   let text = '';
   try { text = await navigator.clipboard.readText(); } catch { /* не дозволено: вставлять у поле */ }
   openWiz('paste');
-  if (text && readMsg(text)) go();
+  if (text && readMsg(text)) go('r');
 }
-function openForm() {
-  const m = S.msgs[day], b = S.days[day] || {};
-  form = m ? { date: day, text: m.text, card: m.values.card.map(x => (x ? String(x) : '')), r: m.values.r.slice() }
-    : { date: day, text: '', card: P.map(i => (b['p' + (2 * i + 1)] ? String(b['p' + (2 * i + 1)]) : '')), r: P.map(i => b['r' + i] || '') };
-  go();
-}
-
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('button');
   if (!b || b.disabled || (b.closest('form') && b.type === 'submit')) return;
@@ -504,23 +506,23 @@ document.addEventListener('click', async ev => {
   else if ('close' in q) draw();
   else if ('paste' in q) paste();
   else if (q.wiz) openWiz(q.wiz);
-  else if (q.step) { form.step = q.step; go(); }
+  else if (q.step) { form.step = q.step; go('l'); }
   else if ('skip' in q) { skip(day, 'cash', true); draw(); }
   else if ('unskip' in q) { skip(day, 'cash', false); draw(); }
-  else if (q.td) { day = q.td; go(); }
+  else if (q.td) { const w = day; day = q.td; go(day > w ? 'r' : 'l'); }
   else if ('more' in q) { more++; draw(); }
-  else if ('feed' in q) { view = 'feed'; draw(); scrollTo(0, feedY); }
+  else if ('feed' in q) { view = 'feed'; go('l'); scrollTo(0, feedY); }
   else if (q.look) { store.set(LS.look, q.look); mon = S.today.slice(0, 7); more = 0; if (['day', 'feed', 'rcpt'].includes(back)) back = home(); draw(); }
-  else if ('save' in q) form ? (form.step ? saveWiz() : saveForm()) : move ? app.querySelector('form').requestSubmit() : saveEdit();
-  else if ('cancel' in q) { edit = form = null; move = false; go(); }
-  else if ('move' in q) { move = true; go(); }
+  else if ('save' in q) form ? saveWiz() : move ? app.querySelector('form').requestSubmit() : saveEdit();
+  else if ('cancel' in q) { edit = form = null; move = false; go('l'); }
+  else if ('move' in q) { move = true; go('r'); }
   else if ('now' in q) { if (view === 'mon') mon = S.today.slice(0, 7); else day = S.today; draw(); }
-  else if ('back' in q) { view = back; go(); }
+  else if ('back' in q) { view = back; go('l'); }
   else if (q.font) { store.set(LS.font, q.font); applyFont(q.font); draw(); }
   else if (q.cur) { store.set(LS.cur, q.cur); draw(); }
   else if (q.y) { year = q.y; draw(); }
-  else if ('edit' in q) { edit = {}; go(); }
-  else if ('form' in q) openForm();
+  else if ('edit' in q) { edit = {}; go('r'); }
+  else if ('unmsg' in q && !('sure' in q)) { b.dataset.sure = ''; b.textContent = 'Точно видалити? Натисніть ще раз'; }
   else if ('unmsg' in q) { const date = form.date; if (await save([{ op: 'unmessage', date }], 'Зведення видалено')) { form = null; go(); } }
   else if (q.undo) save([{ op: 'set', date: day, field: q.undo, value: null }], 'Повернуто');
   else if (q.tr) save([{ op: 'untransfer', id: q.tr }], 'Повернуто');
@@ -540,21 +542,20 @@ document.addEventListener('click', async ev => {
   }
   else if ('pair' in q) { b.disabled = true; try { const c = (await call({ action: 'pair' })).code; dadCode = c.slice(0, 4) + '-' + c.slice(4); } catch (e) { toast(why(e)); } draw(); }
   else if (q.v) {
-    if (q.v === 'book') { book = null; if (view !== 'set') back = view; else back = 'set'; }
+    if (q.v === 'book') { book = view === 'mon' && mon < S.today.slice(0, 7) && S.book ? openBook(mon) : null; back = view; }
     if (q.v === 'set' && view !== 'fonts') { back = view; setMon = view === 'mon' ? mon : S.today.slice(0, 7); }
     // повторний тап по вкладці повертає до сьогодні
     if (q.v === view) { day = S.today; mon = day.slice(0, 7); year = day.slice(0, 4); more = 0; }
-    view = q.v; go();
+    view = q.v; go(['set', 'book', 'fonts', 'dbg'].includes(q.v) && !b.closest('nav') ? 'r' : 'u');
   }
-  else if (q.d) { const strip = b.closest('.strip'); if (strip) stripAt.x = strip.scrollLeft; if (view === 'feed') feedY = scrollY; day = q.d; if (strip) draw(); else { view = dayView(); go(); } }
-  else if (q.m) { const strip = b.closest('.strip'); if (strip) stripAt.x = strip.scrollLeft; mon = q.m; if (strip) draw(); else { view = 'mon'; go(); } }
+  else if (q.d) { const strip = b.closest('.strip'); if (strip) stripAt.x = strip.scrollLeft; if (view === 'feed') feedY = scrollY; const w = day, from = view; day = q.d; if (strip) draw(); else { view = dayView(); go(from === view && day < w ? 'l' : 'r'); } }
+  else if (q.m) { const strip = b.closest('.strip'); if (strip) stripAt.x = strip.scrollLeft; mon = q.m; if (strip) draw(); else { view = 'mon'; go('r'); } }
 });
 
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (form) {
-    if (t.name === 'text') { form.text = t.value; if (!form.step) $('parsed').innerHTML = parsed(C.parseMessage(t.value)); }
-    else if (t.name === 'date') form.date = t.value;
+    if (t.name === 'text') { form.text = t.value; }
     else if (t.dataset.w) { t.dataset.w === 'vac' ? form.vac = t.value : form.cash[t.dataset.w] = t.value; $('wsum').textContent = f(form.cash.reduce((a, x) => a + (num(x) || 0), num(form.vac) || 0)); }
     else if (t.dataset.c) form.card[t.dataset.c] = t.value;
     else if (t.dataset.r) form.r[t.dataset.r] = t.value.trim();
@@ -586,7 +587,6 @@ document.addEventListener('change', ev => {
 document.addEventListener('submit', async ev => {
   ev.preventDefault();
   const F = ev.target, err = F.querySelector('.err'), v = n => F.elements[n].value.trim(), kind = F.dataset.f;
-  if (kind === 'msg') return saveForm();
   err.textContent = '';
   if (kind === 'tr') {
     const sum = num(v('a')), qty = num(v('q')) ?? 0, from = v('from'), has = C.eff(S, day)[from];
@@ -607,6 +607,44 @@ document.addEventListener('submit', async ev => {
 document.addEventListener('cancel', () => { plus = false; }, true);
 document.addEventListener('toggle', ev => { if (ev.target.matches?.('[data-days]')) daysOpen = ev.target.open; }, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+// тап по сумі виділяє її: можна одразу писати нову
+document.addEventListener('focusin', ev => { if (ev.target.inputMode && ev.target.value) setTimeout(() => ev.target.select?.(), 0); });
+
+// ───── жести ─────
+/** Сусідній день, місяць або рік; false, якщо далі нікуди. */
+function turn(n) {
+  const first = C.firstDay(S);
+  if (view === 'mon') { const m = mShift(mon, n); if (m < first.slice(0, 7) || m > S.today.slice(0, 7)) return false; mon = m; }
+  else if (view === 'year') { const y = String(+year + n); if (y < first.slice(0, 4) || y > S.today.slice(0, 4)) return false; year = y; }
+  else if (['day', 'rcpt', 'tasks', 'dbg'].includes(view)) { const d = C.addDays(day, n); if (d < first || d > S.today) return false; day = d; }
+  else return false;
+  go(n > 0 ? 'r' : 'l');
+  return true;
+}
+const ptr = document.createElement('div');
+ptr.className = 'ptr'; ptr.setAttribute('aria-hidden', 'true'); ptr.innerHTML = ic('<path d="M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z"/>'); document.body.append(ptr);
+let tch = null;
+const pull = y => { ptr.style.transform = `translate(-50%, ${Math.min(y / 2, 64)}px)`; ptr.style.opacity = Math.min(1, y / 110); ptr.classList.toggle('full', y > 110); };
+document.addEventListener('touchstart', ev => {
+  const t = ev.touches[0];
+  // край екрана лишаємо системному жесту «назад», поля й стрічки гортаються самі
+  tch = S && ev.touches.length === 1 && !edit && !form && !move && !plus && t.clientX > 24 && !ev.target.closest('.strip,input,select,textarea,nav,dialog') ? { x: t.clientX, y: t.clientY, top: scrollY <= 0 } : null;
+}, { passive: true });
+document.addEventListener('touchmove', ev => {
+  if (!tch) return;
+  const dx = ev.touches[0].clientX - tch.x, dy = ev.touches[0].clientY - tch.y;
+  if (tch.top && !tch.side && dy > 10 && dy > Math.abs(dx)) { tch.pull = dy; pull(dy); }
+  else if (!tch.pull && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) tch.side = true;
+}, { passive: true });
+document.addEventListener('touchcancel', () => { tch = null; pull(0); }, { passive: true });
+document.addEventListener('touchend', async ev => {
+  const g = tch, t = ev.changedTouches[0]; tch = null;
+  if (!g) return;
+  if (g.pull > 110) { ptr.classList.add('spin'); await refresh(); ptr.classList.remove('spin'); toast(offline ? ERR.offline.split('.')[0] : 'Оновлено'); }
+  if (g.pull) return pull(0);
+  const dx = t.clientX - g.x, dy = t.clientY - g.y;
+  if (g.side && Math.abs(dx) > 64 && Math.abs(dx) > 2 * Math.abs(dy)) turn(dx < 0 ? 1 : -1);
+}, { passive: true });
 
 // ───── старт ─────
 applyFont(store.get(LS.font));
