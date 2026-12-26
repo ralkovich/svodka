@@ -1,0 +1,300 @@
+import { API } from './config.js';
+import * as C from './calc.js';
+
+const $ = id => document.getElementById(id);
+const app = $('app'), nav = $('nav');
+const P = C.POSTS;
+const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+const api = LOCAL ? 'http://localhost:8787/exec' : API; // локально завжди тестовий стенд, не жива таблиця
+const LS = { token: 'svodka-token', state: 'svodka-state' };
+
+const f = n => Math.round(n).toLocaleString('uk-UA').replace(/\s/g, '\u00a0').replace('-', '−');
+const z = n => (n ? f(n) : '<span class="z">0</span>');
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
+const fmt = (d, o) => new Date(d + 'T12:00:00Z').toLocaleDateString('uk-UA', { timeZone: 'UTC', ...o });
+const dm = d => fmt(d, { day: 'numeric', month: 'long' });
+const cap = s => s[0].toUpperCase() + s.slice(1);
+const mName = m => cap(new Date(m + '-01T12:00:00Z').toLocaleDateString('uk-UA', { timeZone: 'UTC', month: 'long' }));
+const mShift = (m, n) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5) - 1 + n, 1)).toISOString().slice(0, 7);
+/** Порожнє поле = null, нечислове = NaN. */
+const num = s => { s = s.replace(/[\s\u00a0]/g, '').replace(',', '.'); return s === '' ? null : /^\d+(\.\d{1,2})?$/.test(s) ? +s : NaN; };
+const clock = t => new Date(t).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+
+const LB = { vac: 'Пилосос', hand: 'Ручні мийки', cards: 'Картки клієнта', acc: 'Аксесуари', cc: 'Кафе, готівка', ck: 'Кафе, картка', handQ: 'Ручні мийки, шт.', cardsQ: 'Картки клієнта, шт.', accQ: 'Аксесуари, шт.', adm: 'Адміністратор' };
+P.forEach(i => { LB['p' + 2 * i] = `Пост №${i + 1}, готівка`; LB['p' + (2 * i + 1)] = `Пост №${i + 1}, картка`; LB['r' + i] = `Пост №${i + 1}, номер чека`; });
+
+let S = null;            // стан із сервера
+let token = null;
+let view = 'day', day = '', mon = '', year = '';
+let edit = null;         // незбережені виправлення: {поле: значення | null}
+let form = null;         // чернетка зведення дня
+let busy = false, offline = false, dadCode = '';
+
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* приватний режим */ } } };
+let toastTimer;
+const toast = t => { const x = $('toast'); x.textContent = t; x.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => x.classList.remove('on'), 4000); };
+
+// ───── зв'язок ─────
+const ERR = { read_only: 'Лише перегляд.', pair_invalid: 'Код не підходить або вже використаний.', pair_locked: 'Забагато спроб. Спробуйте за 10 хвилин.', offline: 'Немає зв\'язку. Нічого не збережено.' };
+async function call(body) {
+  let r;
+  try {
+    const res = await fetch(api, { method: 'POST', body: JSON.stringify(token ? { token, ...body } : body) }); // без заголовків: Apps Script не відповідає на preflight
+    r = await res.json();
+  } catch { throw new Error('offline'); }
+  if (!r.ok) {
+    if (r.error === 'unauthorized') { logout(); toast('Доступ відключено. Потрібен новий код.'); }
+    throw new Error(r.error);
+  }
+  return r;
+}
+const why = e => ERR[e.message] || e.message;
+function logout() { token = S = edit = form = null; store.set(LS.token, null); store.set(LS.state, null); draw(); }
+
+function accept(s) {
+  const first = !S;
+  S = C.load(s); offline = false;
+  store.set(LS.state, JSON.stringify(s));
+  if (first) { day = S.today; mon = day.slice(0, 7); year = day.slice(0, 4); }
+}
+async function refresh() {
+  if (!token || busy) return;
+  try { const s = await call({ action: 'state' }); if (!busy) accept(s); } catch (e) { if (e.message !== 'unauthorized') offline = true; }
+  if (!edit && !form && !app.contains(document.activeElement?.closest('input,select,textarea'))) draw();
+}
+/** Зберегти зміни; true, якщо сервер прийняв. */
+async function save(ops, done) {
+  if (busy) return false;
+  busy = true; draw();
+  try { accept(await call({ action: 'ops', ops })); toast(done || 'Збережено'); return true; } catch (e) { toast(why(e)); return false; } finally { busy = false; draw(); }
+}
+
+// ───── шматки екрана ─────
+const row = (...x) => `<tr>${x.map(y => `<td>${y}</td>`).join('')}</tr>`;
+const ic = p => `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
+const arrows = (a, b) => (edit ? '' : `<div class="ar"><button data-s="-1" aria-label="Назад" ${a ? '' : 'disabled'}>${ic('<path d="M15 5l-7 7 7 7"/>')}</button><button data-s="1" aria-label="Вперед" ${b ? '' : 'disabled'}>${ic('<path d="M9 5l7 7-7 7"/>')}</button></div>`);
+const head = (t, s, a, b) => `<div class="top"><h1>${t}<small>${s}</small></h1>${arrows(a, b)}</div>`;
+/** Назва дня сама відкриває календар телефона: так можна перейти на будь-яку дату. */
+const dayHead = (t, s) => (edit ? head(t, s) : `<div class="top"><h1><label>${t}<small>${s} ▾</small><input type="date" id="go" aria-label="Обрати дату" min="${C.firstDay(S)}" max="${S.today}" value="${day}"></label></h1>${arrows(day > C.firstDay(S), day < S.today)}</div>`);
+const mix = (a, b, mx = a + b) => `<div class="mix"><b class="w" style="--v:${mx ? a / mx * 100 : 0}%"></b><b class="k" style="--v:${mx ? b / mx * 100 : 0}%"></b></div>`;
+const hero = (l, a, b) => `<div class="hero"><p>${l}</p><div class="big"><span data-t="all">${f(a + b)}</span><i> ₴</i></div>${mix(a, b)}</div><div class="two"><div class="card tile"><span class="dot w">Мийка</span><b><span data-t="wash">${f(a)}</span> ₴</b></div><div class="card tile"><span class="dot k">Кафе</span><b><span data-t="cafe">${f(b)}</span> ₴</b></div></div>`;
+const grand = (t, n, k) => `<div class="grand"><span>${t}</span><b><span ${k ? `data-t="${k}"` : ''}>${f(n)}</span> ₴</b></div>`;
+const own = () => S.role === 'owner';
+
+/** Цифри дня разом із незбереженими виправленнями. */
+function current() {
+  if (!edit) return C.eff(S, day);
+  const over = { ...S.over[day] };
+  for (const k in edit) if (edit[k] === null) delete over[k]; else over[k] = edit[k];
+  return C.eff({ ...S, over: { ...S.over, [day]: over } }, day);
+}
+const totals = e => ({ all: C.wash(e) + C.cafe(e), wash: C.wash(e), cafe: C.cafe(e), wash2: C.wash(e), cafe2: C.cafe(e), sc: C.cash(e), sk: C.card(e), sa: C.cash(e) + C.card(e), vac: e.vac, ...Object.fromEntries(P.map(i => ['p' + i, e['p' + 2 * i] + e['p' + (2 * i + 1)]])) });
+
+const V = {
+  day() {
+    const e = current(), o = S.over[day] || {}, b = S.days[day] || {}, t = totals(e), prev = C.prevWash(S, day);
+    const inp = (k, cls = '') => `<input class="${cls}" data-k="${k}" inputmode="decimal" aria-label="${LB[k]}" value="${e[k]}">`;
+    const c = k => (edit ? inp(k) : k in o ? `<mark>${f(e[k])}</mark>` : z(e[k]));
+    const q = k => row(LB[k], (edit ? inp(k + 'Q', 'q') : k + 'Q' in o ? `<mark>${f(e[k + 'Q'])}</mark>` : z(e[k + 'Q'])) + '<small>шт.</small>', c(k));
+    const tt = k => `<span data-t="${k}">${f(t[k])}</span>`;
+    let h = dayHead(dm(day), `${fmt(day, { weekday: 'long' })}, ${day.slice(0, 4)}`) + hero('Виторг за день', t.wash, t.cafe);
+    if (own() && !edit && !b.wash) h += `<button class="btn ${day === S.today ? 'pri' : ''}" data-form>Ввести зведення мийки</button>`;
+    h += '<section class="card"><h2><span class="dot w">Мийка</span></h2>';
+    if (b.wash || t.wash || edit) {
+      if (b.wash && prev && C.addDays(prev, 1) !== day) h += `<p class="msg">Сума від попереднього зведення, ${dm(prev)}</p>`;
+      h += `<table class="tot"><tr><th>Пост</th><th>Готівка</th><th>Картка</th><th>Всього</th></tr>${P.map(i => row('№' + (i + 1), c('p' + 2 * i), c('p' + (2 * i + 1)), tt('p' + i))).join('')}${row('Пилосос', c('vac'), '', tt('vac'))}<tr class="sum"><td>Разом</td><td>${tt('sc')}</td><td>${tt('sk')}</td><td>${tt('sa')}</td></tr></table><table style="margin-top:14px">${q('hand') + q('cards') + q('acc')}</table>${grand('Мийка всього', t.wash, 'wash2')}`;
+    } else h += `<p class="msg">${day === S.today ? 'Зведення за сьогодні ще немає.' : 'Цього дня зведення по мийці не було. Виторг увійде в наступне.'}</p>`;
+    h += '</section>';
+    if (own() && !edit && b.partial) h += '<p class="warn">Checkbox мийки за цей період ще не зібрано. Картки клієнта, аксесуари й ручні мийки впишіть через «Виправити цей день».</p>';
+    if (own() && !edit && b.unknown) h += `<p class="warn">У Checkbox є невідомий товар на ${f(b.unknown)} ₴. Його не враховано. Подробиці у вкладці «Деталі».</p>`;
+    const adm = C.admin(S, day), chosen = edit && edit.adm !== undefined ? edit.adm : adm.name;
+    const who = edit ? `<select data-k="adm" aria-label="Адміністратор">${S.admins.map(x => `<option ${x === chosen ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` : 'adm' in o ? `<mark>${esc(adm.name)}</mark>` : esc(adm.name || 'не вказано') + (adm.sure ? '' : '<span class="z"> за графіком</span>');
+    h += `<section class="card"><h2><span class="dot k">Кафе</span></h2><table>${row('Адміністратор', who)}${own() && !edit && !adm.sure && adm.name ? `<tr><td>Це правильно?</td><td class="lk"><button data-adm="${esc(adm.name)}">Так, підтвердити</button></td></tr>` : ''}${row('Готівка', c('cc')) + row('Картка', c('ck'))}</table>${grand('Кафе всього', t.cafe, 'cafe2')}</section>`;
+    if (!edit) {
+      const val = (k, v) => (k === 'adm' || k[0] === 'r' ? esc(v || 'не вказано') : f(v));
+      const L = Object.keys(o).filter(k => LB[k] && !(k === 'adm' && !b.adm)).map(k => `<div class="fix"><span>${LB[k]}: <s>${val(k, k in e ? b[k] || 0 : b[k])}</s> → ${val(k, o[k])}</span>${own() ? `<button data-undo="${k}">Повернути</button>` : ''}</div>`)
+        .concat((S.tr[day] || []).map(x => `<div class="fix"><span>З кафе в мийку, ${LB[x.to].toLowerCase()}: ${f(x.sum)} ₴${x.note ? `<br><small>${esc(x.note)}</small>` : ''}</span>${own() ? `<button data-tr="${esc(x.id)}">Повернути</button>` : ''}</div>`));
+      if (L.length) h += `<section class="card"><h2>Ручні виправлення</h2>${L.join('')}</section>`;
+      if (own()) h += `<button class="btn" data-edit>Виправити цей день</button>${S.msgs[day] ? '<button class="btn" data-form>Змінити повідомлення менеджера</button>' : ''}<section class="card"><h2>Перенести з кафе в мийку</h2><form data-f="tr"><label>Сума<input name="a" inputmode="decimal" placeholder="60"></label><label>Кількість, шт.<input name="q" inputmode="numeric" placeholder="1"></label><label>Звідки<select name="from"><option value="cc">Кафе, готівка</option><option value="ck">Кафе, картка</option></select></label><label>Куди<select name="to"><option value="acc">Аксесуари</option><option value="cards">Картки клієнта</option><option value="hand">Ручні мийки</option></select></label><label>Коментар<input name="n" maxlength="300" placeholder="Не працював термінал мийки"></label><p class="err" role="alert"></p><button class="btn" ${busy ? 'disabled' : ''}>Перенести</button></form></section>`;
+    }
+    return h;
+  },
+
+  form() {
+    const p = C.parseMessage(form.text), prev = C.prevWash(S, form.date);
+    return `<div class="top"><h1>Зведення мийки<small>${dm(form.date)}</small></h1></div>
+    <section class="card"><h2>Повідомлення менеджера</h2><form data-f="msg"><label>Дата<input type="date" name="date" min="${C.firstDay(S)}" max="${S.today}" value="${form.date}" required></label><label>Скопіюйте з Viber і вставте сюди<textarea name="text" placeholder="1 пост 1120&#10;2 пост 2560&#10;Пилосос 300">${esc(form.text)}</textarea></label></form><div id="parsed">${parsed(p)}</div></section>
+    <section class="card"><h2>Картка за постами</h2><p class="msg">Поки ProCheck не підключено: сума карткою ${prev ? `після ${dm(prev)}` : ''} і останні 4 цифри чека. Немає нових чеків: лишіть порожнім.</p><table><tr><th>Пост</th><th>Картка, ₴</th><th>№ чека</th></tr>${P.map(i => row('№' + (i + 1), `<input data-c="${i}" inputmode="decimal" aria-label="Пост №${i + 1}, картка" value="${esc(form.card[i])}">`, `<input data-r="${i}" inputmode="numeric" maxlength="4" aria-label="Пост №${i + 1}, номер чека" placeholder="${esc(prev ? C.recNo(S, prev, i) : '')}" value="${esc(form.r[i])}">`)).join('')}</table></section>
+    ${S.msgs[form.date] ? '<button class="btn" data-unmsg>Видалити це зведення</button>' : ''}<p class="err" id="fe" role="alert"></p>`;
+  },
+
+  mon() {
+    const t = C.month(S, mon), dates = C.datesOf(mon).filter(d => d <= S.today), sum = d => { const e = C.eff(S, d); return C.wash(e) + C.cafe(e); }, sums = Object.fromEntries(dates.map(d => [d, sum(d)])), mx = Math.max(1, ...Object.values(sums));
+    const off = (new Date(mon + '-01T12:00:00Z').getUTCDay() + 6) % 7, now = mon === S.today.slice(0, 7), best = dates.reduce((a, b) => (sums[b] > sums[a] ? b : a), dates[0]);
+    let h = head(mName(mon), mon.slice(0, 4) + (now ? `, по ${dm(S.today)}` : ''), mon > C.firstDay(S).slice(0, 7), mon < S.today.slice(0, 7)) + hero('Виторг за місяць', t.wash, t.cafe);
+    h += `<section class="card"><h2>Календар</h2><div class="cal">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].map(a => `<i>${a}</i>`).join('')}${'<span></span>'.repeat(off)}${C.datesOf(mon).map((d, i) => { const s = sums[d] || 0, a = Math.max(0, s / mx * 100); return `<button data-d="${d}" ${d > S.today ? 'disabled' : ''} class="${a > 45 ? 'hot' : ''}" style="--a:${a}%" aria-label="${dm(d)}, ${f(s)} гривень">${i + 1}</button>`; }).join('')}</div><div class="key">менше ${[0, 25, 50, 75, 100].map(a => `<u style="--a:${a}%"></u>`).join('')} більше</div>${sums[best] ? `<p class="msg" style="border-top:1px solid var(--bd)">Що яскравіший день, то більший виторг. Найкращий: ${dm(best)}, ${f(sums[best])} ₴</p>` : ''}</section>`;
+    const q = (k, n) => `${n} <small>${f(t[k])} шт.</small>`;
+    h += `<section class="card"><h2><span class="dot w">Мийка</span></h2><table>${row('Готівка', f(t.cash)) + row('Картка', f(t.card)) + row(q('cardsQ', 'Картки клієнта'), f(t.cards)) + row(q('handQ', 'Ручні мийки'), f(t.hand)) + row(q('accQ', 'Аксесуари'), f(t.acc)) + row(`У доларах <small>курс ${String(t.rate).replace('.', ',')}</small>`, '$' + f(t.wash / t.rate))}</table>${grand('Мийка всього', t.wash)}</section>`;
+    const B = C.bonus(S, mon), unsure = B.reduce((a, x) => a + x.unsure, 0);
+    h += `<section class="card"><h2><span class="dot k">Кафе</span></h2><table><tr><th>Адміністратор</th><th>Зміни, ₴</th><th>Бонус 10%</th></tr>${B.map(x => row(esc(x.name), f(x.total), x.off ? '<span class="z">не рахуємо</span>' : f(x.sum))).join('')}${B.none ? row('Не вказано', f(B.none), '') : ''}</table>${unsure ? `<p class="msg">Днів без підтвердженого адміністратора: ${unsure}</p>` : ''}${grand('Кафе всього', t.cafe)}</section>`;
+    if (own()) h += `<section class="card"><h2>Налаштування місяця</h2>${B.map(x => `<div class="fix"><span>Бонус, ${esc(x.name)}: ${x.off ? 'вимкнено' : 'рахуємо'}</span><button data-bonus="${esc(x.name)}" data-off="${x.off ? '' : 1}">${x.off ? 'Увімкнути' : 'Вимкнути'}</button></div>`).join('')}<form data-f="rate" style="border-top:1px solid var(--bd);padding-top:12px"><label>Курс долара<input name="v" inputmode="decimal" value="${String(t.rate).replace('.', ',')}"></label><p class="err" role="alert"></p><button class="btn">Зберегти курс</button></form></section>`;
+    h += `<section class="card"><h2>Дні</h2>${dates.slice().reverse().filter(d => sums[d]).map(d => { const e = C.eff(S, d); return `<button class="li" data-d="${d}"><span>${fmt(d, { day: 'numeric', month: 'long', weekday: 'short' })}</span><small>Мийка ${f(C.wash(e))} · Кафе ${f(C.cafe(e))}</small><b>${f(sums[d])}</b></button>`; }).join('') || '<p class="msg">Записів ще немає.</p>'}</section>`;
+    return h;
+  },
+
+  year() {
+    const last = year === S.today.slice(0, 4) ? +S.today.slice(5, 7) : 12;
+    const M = Array.from({ length: last }, (_, i) => { const m = `${year}-${String(i + 1).padStart(2, '0')}`; return { m, ...C.month(S, m) }; });
+    const a = M.reduce((s, x) => s + x.wash, 0), b = M.reduce((s, x) => s + x.cafe, 0), mx = Math.max(1, ...M.map(x => x.wash + x.cafe));
+    return head(year, last < 12 || year === S.today.slice(0, 4) ? `рік, по ${dm(S.today)}` : 'рік', year > C.firstDay(S).slice(0, 4), year < S.today.slice(0, 4)) + hero('Виторг за рік', a, b) +
+      `<section class="card"><h2>Місяці</h2>${M.map(x => `<button class="li yr" data-m="${x.m}" aria-label="${mName(x.m)}, ${f(x.wash + x.cafe)} гривень"><span>${mName(x.m).slice(0, 3)}</span>${mix(x.wash, x.cafe, mx)}<b>${f(x.wash + x.cafe)}</b></button>`).join('')}</section>`;
+  },
+
+  dbg() {
+    const b = S.days[day] || {}, prev = C.prevWash(S, day), e = C.eff(S, day);
+    let h = dayHead('Деталі', dm(day) + ', для звірки') + '<section class="card"><h2>Чеки ProCheck</h2>';
+    if (!b.wash || !prev) h += '<p class="msg">Цього дня зведення по мийці не було, номери не змінювались.</p>';
+    else {
+      h += `<p class="msg">Рахуємо чеки після ${dm(prev)}</p>` + P.map(i => {
+        // порожній номер у минулому зведенні: беремо останній відомий
+        let p = prev; while (p && !C.recNo(S, p, i)) p = C.prevWash(S, p);
+        const s = e['p' + (2 * i + 1)], a = p ? C.recNo(S, p, i) : '', n = C.recNo(S, day, i), ch = n && a !== n;
+        const [t, c] = s && !ch ? ['Є сума, але номер чека не змінився', 'bad'] : !s && ch ? ['Номер змінився, а сума 0', 'bad'] : s ? ['Збігається', ''] : ['Нових чеків немає', 'off'];
+        return `<div class="chk"><span class="n">№${i + 1} · ${esc(S.posts[i].name)}</span><span>${f(s)} ₴</span><span class="z">ПРРО …${esc(S.posts[i].prro)}</span><span>${esc(a || '?')} → ${esc(n || a || '?')}</span><span class="s ${c}">${t}</span></div>`;
+      }).join('');
+    }
+    h += '</section>';
+    if (day in S.old) { const m = C.wash(e), diff = m - S.old[day]; h += `<section class="card"><h2>Звірка з вашою таблицею</h2><table>${row('У застосунку', f(m)) + row('У таблиці', f(S.old[day])) + row('Різниця', diff ? `<b style="color:var(--neg)">${f(diff)}</b>` : '0')}</table></section>`; }
+    const recs = (p, from) => S.recs.filter(r => r.p === p && r.d > from && r.d <= day);
+    const list = (t, L, on) => `<section class="card"><h2>${t}<span class="off">${on ? L.length : ''}</span></h2>${!on ? '<p class="msg">Ще не підключено. У таблиці «Зведення» відкрийте меню «Зведення» і оберіть підключення.</p>' : L.map(r => `<div class="rec"><span>${dm(r.d)}, ${esc(r.h)}${r.t === 'RETURN' ? ' · повернення' : ''}</span><b>${f(r.s)} ₴</b><small>${esc(r.g)}${r.u ? '. Є невідомий товар' : ''}</small><small>Чек ${esc(r.n || 'без номера')}</small></div>`).join('') || '<p class="msg">Чеків немає.</p>'}</section>`;
+    h += list('Checkbox мийки', recs('wash', b.wash && prev ? prev : C.addDays(day, -1)), S.conn.wash) + list('Checkbox кафе', recs('cafe', C.addDays(day, -1)), S.conn.cafe);
+    const st = p => { const l = S.conn.last[p] || {}; return !S.conn[p] ? '<span class="z">не підключено</span>' : l.errAt > (l.at || 0) ? '<span style="color:var(--neg)">помилка</span>' : l.at ? clock(l.at) : 'ще не збирали'; };
+    const bad = ['wash', 'cafe'].map(p => S.conn.last[p]).filter(l => l && l.errAt > (l.at || 0)).map(l => `<p class="msg">${esc(l.err)}</p>`).join('');
+    h += `<section class="card"><h2>Стан</h2><table>${row('Checkbox мийки', st('wash')) + row('Checkbox кафе', st('cafe')) + row('ProCheck', '<span class="z">вручну</span>') + row('Копія', S.conn.backup ? clock(S.conn.backup.at) : '<span class="z">ще немає</span>')}</table>${bad}<div class="pad" style="padding-top:12px"><button class="btn" data-collect ${busy ? 'disabled' : ''}>${busy ? 'Збираю…' : 'Зібрати чеки зараз'}</button></div></section>`;
+    h += `<section class="card"><h2>Доступ для тата</h2>${dadCode ? `<p class="bigcode">${dadCode}</p><p class="msg">Код одноразовий, діє годину. Лише перегляд.</p>` : '<div class="pad"><button class="btn" data-pair>Створити код</button></div>'}</section>`;
+    return h;
+  },
+
+  gate() {
+    const web = !(navigator.standalone || matchMedia('(display-mode: standalone)').matches) && /iPhone|iPad/.test(navigator.userAgent);
+    return `<div class="gate"><h1>Зведення</h1>${web ? '<p>Спершу додайте застосунок на екран: кнопка «Поділитися», далі «На початковий екран». Відкрийте його звідти й введіть код.</p>' : '<p>Введіть одноразовий код доступу.</p>'}<form data-f="gate"><label>Код<input class="code" name="c" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9" placeholder="ABCD-EFGH"></label><p class="err" role="alert"></p><button class="btn pri">Відкрити</button></form></div>`;
+  },
+};
+
+const parsed = p => `${p.bad.length ? `<p class="msg"><span style="color:var(--neg)">Не розпізнано:</span> ${p.bad.map(esc).join('; ')}</p>` : ''}<table><tr><th>Готівка</th><th>₴</th></tr>${P.map(i => row('№' + (i + 1), z(p.cash[i]))).join('') + row('Пилосос', z(p.vac))}</table>${grand('Готівка всього', p.cash.reduce((a, b) => a + b, p.vac))}`;
+
+const T = [['day', 'День', '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/>'], ['mon', 'Місяць', '<path d="M5 5h3v3H5zM11 5h3v3h-3zM17 5h3v3h-3zM5 11h3v3H5zM11 11h3v3h-3zM17 11h3v3h-3zM5 17h3v3H5zM11 17h3v3h-3z"/>'], ['year', 'Рік', '<path d="M5 20v-6M12 20V5M19 20v-9"/>'], ['dbg', 'Деталі', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>']];
+function draw() {
+  if (!token) { app.innerHTML = V.gate(); nav.hidden = true; return; }
+  if (!S) { app.innerHTML = `<div class="gate"><h1>Зведення</h1><p>${offline ? 'Немає зв\'язку.' : 'Завантажую…'}</p>${offline ? '<button class="btn" data-retry>Спробувати ще раз</button>' : ''}</div>`; nav.hidden = true; return; }
+  app.innerHTML = (offline ? `<p class="warn">Немає зв'язку. Цифри станом на ${clock(S.at)}.<button data-retry>Оновити</button></p>` : '') + (form ? V.form() : V[view]());
+  nav.hidden = false;
+  nav.className = edit || form ? 'bar' : '';
+  nav.innerHTML = edit || form ? `<button class="btn" data-cancel ${busy ? 'disabled' : ''}>Скасувати</button><button class="btn pri" data-save ${busy ? 'disabled' : ''}>${busy ? 'Зберігаю…' : 'Зберегти'}</button>`
+    : T.filter(t => own() || t[0] !== 'dbg').map(([k, t, p]) => `<button data-v="${k}" ${k === view ? 'aria-current="page"' : ''}>${ic(p)}${t}</button>`).join('');
+}
+const go = () => { dadCode = ''; draw(); scrollTo(0, 0); };
+
+// ───── дії ─────
+async function saveEdit() {
+  const bad = app.querySelector('[data-bad]');
+  if (bad) { bad.focus(); return toast('Перевірте суму: ' + LB[bad.dataset.k]); }
+  const ops = Object.entries(edit).map(([field, value]) => ({ op: 'set', date: day, field, value }));
+  const keep = edit;
+  if (!ops.length) { edit = null; return go(); }
+  if (await save(ops)) { edit = null; go(); } else edit = keep;
+}
+async function saveForm() {
+  const fail = t => { $('fe').textContent = t; $('fe').scrollIntoView({ block: 'center' }); };
+  if (!form.date || form.date > S.today) return fail('Оберіть дату, не пізнішу за сьогодні.');
+  const p = C.parseMessage(form.text), card = form.card.map(num);
+  if (card.some(x => Number.isNaN(x))) return fail('Сума карткою має бути числом.');
+  if (form.r.some(x => !/^\d{0,4}$/.test(x))) return fail('Номер чека: до 4 цифр.');
+  if (!form.text.trim()) return fail('Вставте повідомлення менеджера.');
+  if (p.bad.length === form.text.split('\n').filter(x => x.trim()).length) return fail('Не вдалося розібрати повідомлення. Приклад рядка: 1 пост 1120.');
+  const date = form.date;
+  if (await save([{ op: 'message', date, text: form.text, values: { cash: p.cash, vac: p.vac, card: card.map(x => x || 0), r: form.r } }])) { form = null; day = date; view = 'day'; go(); }
+}
+function openForm() {
+  const m = S.msgs[day], b = S.days[day] || {};
+  form = m ? { date: day, text: m.text, card: m.values.card.map(x => (x ? String(x) : '')), r: m.values.r.slice() }
+    : { date: day, text: '', card: P.map(i => (b['p' + (2 * i + 1)] ? String(b['p' + (2 * i + 1)]) : '')), r: P.map(i => b['r' + i] || '') };
+  go();
+}
+
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('button');
+  if (!b || b.disabled || (b.closest('form') && b.type === 'submit')) return;
+  const q = b.dataset;
+  if ('retry' in q) { b.disabled = true; await refresh(); if (offline) toast('Немає зв\'язку'); draw(); }
+  else if ('save' in q) form ? saveForm() : saveEdit();
+  else if ('cancel' in q) { edit = form = null; go(); }
+  else if ('edit' in q) { edit = {}; go(); }
+  else if ('form' in q) openForm();
+  else if ('unmsg' in q) { const date = form.date; if (await save([{ op: 'unmessage', date }], 'Зведення видалено')) { form = null; go(); } }
+  else if (q.undo) save([{ op: 'set', date: day, field: q.undo, value: null }], 'Повернуто');
+  else if (q.tr) save([{ op: 'untransfer', id: q.tr }], 'Повернуто');
+  else if (q.adm) save([{ op: 'set', date: day, field: 'adm', value: q.adm }], 'Підтверджено');
+  else if (q.bonus) save([{ op: 'bonus', month: mon, name: q.bonus, off: !!q.off }]);
+  else if ('collect' in q) { if (busy) return; busy = true; draw(); try { const r = await call({ action: 'collect' }); accept(r); toast(r.report.join(' ')); } catch (e) { toast(why(e)); } finally { busy = false; draw(); } }
+  else if ('pair' in q) { b.disabled = true; try { const c = (await call({ action: 'pair' })).code; dadCode = c.slice(0, 4) + '-' + c.slice(4); } catch (e) { toast(why(e)); } draw(); }
+  else if (q.s) { if (view === 'mon') mon = mShift(mon, +q.s); else if (view === 'year') year = String(+year + +q.s); else day = C.addDays(day, +q.s); draw(); }
+  else if (q.v) { view = q.v; go(); }
+  else if (q.d) { day = q.d; view = 'day'; go(); }
+  else if (q.m) { mon = q.m; view = 'mon'; go(); }
+});
+
+document.addEventListener('input', ev => {
+  const t = ev.target;
+  if (form) {
+    if (t.name === 'text') { form.text = t.value; $('parsed').innerHTML = parsed(C.parseMessage(t.value)); }
+    else if (t.name === 'date') form.date = t.value;
+    else if (t.dataset.c) form.card[t.dataset.c] = t.value;
+    else if (t.dataset.r) form.r[t.dataset.r] = t.value.trim();
+  } else if (edit && t.dataset.k) {
+    const k = t.dataset.k;
+    if (k === 'adm') { edit.adm = t.value; return; }
+    const n = num(t.value);
+    t.toggleAttribute('data-bad', Number.isNaN(n)); t.style.borderColor = Number.isNaN(n) ? 'var(--neg)' : '';
+    if (Number.isNaN(n)) return;
+    // порожньо або те саме, що порахувала автоматика: ручного виправлення немає
+    const v = n === null || n === C.auto(S, day)[k] ? null : n, was = (S.over[day] || {})[k];
+    if (v === (was ?? null)) delete edit[k]; else edit[k] = v;
+    const x = totals(current());
+    app.querySelectorAll('[data-t]').forEach(el => { el.textContent = f(x[el.dataset.t]); });
+  }
+});
+document.addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.id === 'go' && t.value && t.value >= C.firstDay(S) && t.value <= S.today) { day = t.value; draw(); }
+});
+
+document.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const F = ev.target, err = F.querySelector('.err'), v = n => F.elements[n].value.trim(), kind = F.dataset.f;
+  if (kind === 'msg') return saveForm();
+  err.textContent = '';
+  if (kind === 'tr') {
+    const sum = num(v('a')), qty = num(v('q')) ?? 0, from = v('from'), has = C.eff(S, day)[from];
+    if (!sum) { err.textContent = 'Введіть суму числом.'; return; }
+    if (!Number.isInteger(qty)) { err.textContent = 'Кількість: ціле число.'; return; }
+    if (sum > has) { err.textContent = `Цього дня тут лише ${f(has)} ₴.`; return; }
+    if (await save([{ op: 'transfer', date: day, from, to: v('to'), sum, qty, note: v('n') }], 'Перенесено')) scrollTo(0, 0);
+  } else if (kind === 'rate') {
+    const n = num(v('v'));
+    if (!(n > 1 && n < 1000)) { err.textContent = 'Введіть курс, наприклад 45,3.'; return; }
+    save([{ op: 'rate', month: mon, value: n }]);
+  } else if (kind === 'gate') {
+    if (!api) { err.textContent = 'Застосунок ще не з\'єднано з таблицею.'; return; }
+    const btn = F.querySelector('button'); btn.disabled = true; btn.textContent = 'Відкриваю…';
+    try { token = (await call({ action: 'redeem', code: v('c') })).token; store.set(LS.token, token); draw(); refresh(); } catch (e) { err.textContent = e.message === 'offline' ? 'Немає зв\'язку.' : why(e); btn.disabled = false; btn.textContent = 'Відкрити'; }
+  }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+// ───── старт ─────
+token = store.get(LS.token);
+try { const c = JSON.parse(store.get(LS.state)); if (token && c) { accept(c); offline = false; } } catch { /* пошкоджений кеш */ }
+draw();
+refresh();
+if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js');
