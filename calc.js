@@ -81,6 +81,13 @@ export function bonus(s, m) {
   return list;
 }
 
+/** Текст бухгалтеру. posts: п'ять сум ProCheck у порядку постів. */
+export function bookText(tpl, month, item, posts) {
+  const n = x => { const r = Math.round(x * 100) / 100; return String(Number.isInteger(r) ? r : r.toFixed(2)).replace('.', ','); };
+  const cb = (name, x) => `${name}: ${n(x.cash + x.card)} (нал ${n(x.cash)}, безнал ${n(x.card)})`;
+  return [tpl.head.replace('{m}', +month.slice(5)), '', ...tpl.posts.map(p => `${p.label} - ${n(posts[p.i])}`), '', cb(tpl.cafe, item.cafe), cb(tpl.wash, item.wash)].join('\n');
+}
+
 /**
  * Повідомлення менеджера: «1 пост 1120», «Пилосос 300». Номер = порядок поста на мойці, немає рядка = 0 готівки.
  * bad: рядки, які не зрозуміли; показуємо їх, а не вгадуємо.

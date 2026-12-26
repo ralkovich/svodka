@@ -33,6 +33,7 @@ let move = false;        // відкрито екран перенесення �
 let back = 'day';        // звідки відкрили налаштування
 let setMon = '';         // місяць у налаштуваннях
 let daysOpen = false;
+let book = null;         // звіт бухгалтеру: {month, posts: [рядки]}
 let busy = false, offline = false, dadCode = '';
 
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* приватний режим */ } } };
@@ -54,7 +55,7 @@ async function call(body) {
   return r;
 }
 const why = e => ERR[e.message] || e.message;
-function logout() { token = S = edit = form = null; move = false; store.set(LS.token, null); store.set(LS.state, null); draw(); }
+function logout() { token = S = edit = form = book = null; move = false; store.set(LS.token, null); store.set(LS.state, null); draw(); }
 
 function accept(s) {
   const was = S && S.today;
@@ -126,6 +127,7 @@ const V = {
     const tt = k => `<span data-t="${k}">${f(t[k])}</span>`;
     let h = dayHead(dm(day), `${fmt(day, { weekday: 'long' })}, ${day.slice(0, 4)}`) + hero('Виторг за день', t.wash, t.cafe);
     if (own() && !edit && !b.wash) h += `<button class="btn ${day === S.today ? 'pri' : ''}" data-form>Ввести зведення мийки</button>`;
+    if (own() && !edit && bookDue()) h += `<button class="btn" data-v="book">Звіт бухгалтеру за ${mName(bookMonth()).toLowerCase()}</button>`;
     h += '<section class="card"><h2><span class="dot w">Мийка</span></h2>';
     if (b.wash || t.wash || edit) {
       if (b.wash && prev && C.addDays(prev, 1) !== day) h += `<p class="msg">Сума від попереднього зведення, ${dm(prev)}</p>`;
@@ -193,9 +195,29 @@ const V = {
       for (let m = S.today.slice(0, 7); m >= C.firstDay(S).slice(0, 7); m = mShift(m, -1)) opts += `<option value="${m}" ${m === setMon ? 'selected' : ''}>${mName(m)} ${m.slice(0, 4)}</option>`;
       h += `<section class="card"><h2>Курс долара</h2><form data-f="rate"><label>Гривень за 1 $. За ним рахуються всі суми в доларах<input name="v" inputmode="decimal" value="${rateText()}"></label><p class="err" role="alert"></p><button class="btn">Зберегти курс</button></form></section>`;
       h += `<section class="card"><h2>Бонуси за місяць</h2><div class="pad"><select id="setMon" aria-label="Місяць">${opts}</select></div>${B.map(x => `<div class="fix"><span>Бонус, ${esc(x.name)}: ${x.off ? 'вимкнено' : 'рахуємо'}</span><button data-bonus="${esc(x.name)}" data-off="${x.off ? '' : 1}">${x.off ? 'Увімкнути' : 'Вимкнути'}</button></div>`).join('')}</section>`;
+      h += `<section class="card"><button class="nx" data-v="book"><span>Звіт бухгалтеру</span><span>раз на місяць${chev}</span></button></section>`;
       h += dad();
     }
     return h;
+  },
+
+  book() {
+    const top = '<div class="top"><h1>Звіт бухгалтеру</h1><div class="act"><button class="now" data-back>Готово</button></div></div>';
+    if (!S.book) return top + '<p class="warn">Спершу оновіть скрипт у таблиці «Зведення».</p>';
+    book ||= openBook(bookMonth());
+    const x = S.book.items[book.month] || {}, over = book.month < S.today.slice(0, 7);
+    let opts = '';
+    for (let m = S.today.slice(0, 7), i = 0; i < 24 && m >= C.firstDay(S).slice(0, 7); m = mShift(m, -1), i++) opts += `<option value="${m}" ${m === book.month ? 'selected' : ''}>${mName(m)} ${m.slice(0, 4)}</option>`;
+    const cb = (name, y) => {
+      const d = y.z && Math.round((y.cash + y.card - y.z.cash - y.z.card) * 100) / 100;
+      return row(name, z(y.cash), z(y.card), f(y.cash + y.card)) + `<tr><td colspan="4" class="sub">${!y.z ? 'Z-звіти Checkbox не віддав, звірки немає' : d ? `<span style="color:var(--neg)">Не збігається із Z-звітами на ${f(d)} ₴</span>` : `Збігається із Z-звітами, змін: ${y.z.n}`}${y.z && y.z.open ? `. Незакритих змін: ${y.z.open}` : ''}${y.ret ? `. Повернення ${f(y.ret)} ₴ відняті` : ''}</td></tr>`;
+    };
+    return `${top}<select id="bookMon" aria-label="Місяць">${opts}</select>
+    ${over ? '' : '<p class="warn">Місяць ще не закінчився, суми неповні.</p>'}
+    <section class="card"><h2>Checkbox</h2>${x.cafe ? `<table class="tot"><tr><th>Каса</th><th>Готівка</th><th>Картка</th><th>Всього</th></tr>${cb('Кафе', x.cafe) + cb('Мийка', x.wash)}</table>${over && !x.done ? '<p class="msg">Зібрано до кінця місяця. Зберіть ще раз.</p>' : `<p class="msg">Зібрано ${clock(x.at)}</p>`}` : '<p class="msg">Суми за цей місяць ще не зібрано.</p>'}<div class="pad"><button class="btn ${x.cafe ? '' : 'pri'}" data-book ${busy ? 'disabled' : ''}>${busy ? 'Збираю, до хвилини…' : x.cafe ? 'Зібрати ще раз' : 'Зібрати Checkbox'}</button></div></section>
+    <section class="card"><h2>ProCheck, підсумки за місяць</h2><table>${S.book.tpl.posts.map(p => row(`№${p.i + 1} <small>${esc(S.posts[p.i].name)}, …${esc(S.posts[p.i].prro)}</small>`, `<input data-b="${p.i}" inputmode="decimal" aria-label="Пост №${p.i + 1}, сума за місяць" value="${esc(book.posts[p.i])}">`)).join('')}</table></section>
+    <section class="card"><h2>Повідомлення</h2><pre id="bookText">${esc(bookText() || 'Текст з\'явиться, коли буде зібрано Checkbox і заповнено всі п\'ять сум. Якщо чеків не було, впишіть 0.')}</pre></section>
+    <button class="btn pri" data-copy ${busy ? 'disabled' : ''}>Скопіювати для бухгалтера</button>${x.sent ? `<p class="note">Скопійовано ${clock(x.sent)}</p>` : ''}`;
   },
 
   fonts() {
@@ -236,6 +258,13 @@ const V = {
 
 const dad = () => `<section class="card"><h2>Доступ для тата</h2>${dadCode ? `<p class="bigcode">${dadCode}</p><p class="msg">Код одноразовий, діє годину. Лише перегляд.</p>` : '<div class="pad"><button class="btn" data-pair>Створити код</button></div>'}</section>`;
 const rateText = () => String(C.rate(S)).replace('.', ',');
+
+const bookMonth = () => mShift(S.today.slice(0, 7), -1);
+/** З 2 по 15 число нагадуємо на головному екрані, доки звіт не скопійовано. */
+const bookDue = () => S.book && +S.today.slice(8) >= 2 && +S.today.slice(8) <= 15 && !(S.book.items[bookMonth()] || {}).sent;
+const openBook = month => ({ month, posts: P.map(i => String((S.book.items[month]?.posts || [])[i] ?? '').replace('.', ',')) });
+const bookSums = () => { const v = book.posts.map(num); return v.every(n => n !== null && !Number.isNaN(n)) ? v : null; };
+const bookText = () => { const x = S.book.items[book.month], v = bookSums(); return x?.cafe && v ? C.bookText(S.book.tpl, book.month, x, v) : ''; };
 
 const parsed = p => `${p.bad.length ? `<p class="msg"><span style="color:var(--neg)">Не розпізнано:</span> ${p.bad.map(esc).join('; ')}</p>` : ''}<table><tr><th>Готівка</th><th>₴</th></tr>${P.map(i => row('№' + (i + 1), z(p.cash[i]))).join('') + row('Пилосос', z(p.vac))}</table>${grand('Готівка всього', p.cash.reduce((a, b) => a + b, p.vac))}`;
 
@@ -309,8 +338,20 @@ document.addEventListener('click', async ev => {
   else if (q.adm) save([{ op: 'set', date: day, field: 'adm', value: q.adm }], 'Підтверджено');
   else if (q.bonus) save([{ op: 'bonus', month: setMon, name: q.bonus, off: !!q.off }]);
   else if ('collect' in q) { if (busy) return; busy = true; draw(); try { const r = await call({ action: 'collect' }); accept(r); toast(r.report.join(' ')); } catch (e) { toast(why(e)); } finally { busy = false; draw(); } }
+  else if ('book' in q) {
+    if (busy) return;
+    busy = true; draw();
+    try { accept(await call({ action: 'book', month: book.month })); toast('Зібрано'); } catch (e) { toast(why(e)); } finally { busy = false; draw(); }
+  }
+  else if ('copy' in q) {
+    const text = bookText();
+    if (!text) return toast(S.book.items[book.month]?.cafe ? 'Впишіть усі п\'ять сум ProCheck' : 'Спершу зберіть Checkbox');
+    try { await navigator.clipboard.writeText(text); } catch { return toast('Не вдалося скопіювати. Виділіть текст вручну.'); }
+    save([{ op: 'bookPosts', month: book.month, posts: bookSums() }, { op: 'bookSent', month: book.month, sent: true }], 'Скопійовано. Вставте у Viber');
+  }
   else if ('pair' in q) { b.disabled = true; try { const c = (await call({ action: 'pair' })).code; dadCode = c.slice(0, 4) + '-' + c.slice(4); } catch (e) { toast(why(e)); } draw(); }
   else if (q.v) {
+    if (q.v === 'book') { book = null; if (view !== 'set') back = view; else back = 'set'; }
     if (q.v === 'set' && view !== 'fonts') { back = view; setMon = view === 'mon' ? mon : S.today.slice(0, 7); }
     // повторний тап по вкладці повертає до сьогодні
     if (q.v === view) { day = S.today; mon = day.slice(0, 7); year = day.slice(0, 4); }
@@ -327,6 +368,9 @@ document.addEventListener('input', ev => {
     else if (t.name === 'date') form.date = t.value;
     else if (t.dataset.c) form.card[t.dataset.c] = t.value;
     else if (t.dataset.r) form.r[t.dataset.r] = t.value.trim();
+  } else if (t.dataset.b) {
+    book.posts[t.dataset.b] = t.value;
+    $('bookText').textContent = bookText() || 'Заповніть усі п\'ять сум.';
   } else if (edit && t.dataset.k) {
     const k = t.dataset.k;
     if (k === 'adm') { edit.adm = t.value; return; }
@@ -342,6 +386,7 @@ document.addEventListener('input', ev => {
 });
 document.addEventListener('change', ev => {
   const t = ev.target;
+  if (t.id === 'bookMon') { book = openBook(t.value); draw(); return; }
   if (t.id === 'setMon') { setMon = t.value; draw(); return; }
   if (t.id === 'go' && t.value && t.value >= C.firstDay(S) && t.value <= S.today) { day = t.value; draw(); }
 });
