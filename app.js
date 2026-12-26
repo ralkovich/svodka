@@ -57,10 +57,16 @@ const why = e => ERR[e.message] || e.message;
 function logout() { token = S = edit = form = null; move = false; store.set(LS.token, null); store.set(LS.state, null); draw(); }
 
 function accept(s) {
-  const first = !S;
+  const was = S && S.today;
   S = C.load(s); offline = false;
   store.set(LS.state, JSON.stringify(s));
-  if (first) { day = S.today; setMon = mon = day.slice(0, 7); year = day.slice(0, 4); }
+  // перший запуск або настала нова доба: те, що стояло на «сьогодні», переходить далі саме; обране вручну лишається
+  if (was === S.today) return;
+  const cut = n => (was || '').slice(0, n), now = n => S.today.slice(0, n);
+  if (!was || day === was) day = S.today;
+  if (!was || mon === cut(7)) mon = now(7);
+  if (!was || setMon === cut(7)) setMon = now(7);
+  if (!was || year === cut(4)) year = now(4);
 }
 async function refresh() {
   if (!token || busy) return;
