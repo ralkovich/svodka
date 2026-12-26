@@ -2,7 +2,7 @@ import { API } from './config.js';
 import * as C from './calc.js';
 import { FONTS, fontById, loadFonts, applyFont } from './fonts.js';
 
-const VER = '1.5.0'; // та сама, що у sw.js
+const VER = '1.5.1'; // та сама, що у sw.js
 const $ = id => document.getElementById(id);
 const app = $('app'), nav = $('nav');
 const P = C.POSTS;
